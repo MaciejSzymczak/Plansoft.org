@@ -11580,7 +11580,7 @@ begin
     btnT.Width    := SpeedButton5.Width;
     btnT.Height   := SpeedButton5.Height;
     btnT.Flat     := true;
-    btnT.Hint     := 'Uzupe³nij tematy zajêæ (z listy tematów przedmiotu do pola "Info dla studentów")';
+    btnT.Hint     := 'Uzupe³nij tematy zajêæ (z listy tematów przedmiotu do pola opisu zajêæ "Temat zajêæ" - Opis 3)';
     btnT.ShowHint := true;
     btnT.Visible  := false;
     btnT.OnClick  := mmTopicsFillClick;

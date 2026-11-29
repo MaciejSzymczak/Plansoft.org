@@ -3,7 +3,8 @@ unit USubTopics;
 //2026-11: topics of classes (syllabus) - SUB_TOPICS, spl_pkg.topics_*
 //  SubTopicsEdit - "Tematy zajêæ" of a subject: one topic per line (one meeting), the number of the meeting in the margin
 //  SubTopicsFill - "Uzupe³nij tematy zajêæ": the period, the subjects of its classes (checked ones) -> the topic of each
-//                  meeting into "Info dla studentów" (CLASSES.DESC2, a direct UPDATE in spl_pkg.topics_apply)
+//                  meeting into the field Opis 3 (CLASSES.DESC3, a direct UPDATE in spl_pkg.topics_apply); the field
+//                  gets the name "Temat zajêæ" when it has none (Plik | Ustawienia konfiguracyjne | Opis dla zajêcia)
 
 interface
 
@@ -17,10 +18,25 @@ function  SubTopicsEdit(const aSubId : string; const aForId : string = '') : boo
 procedure SubTopicsFill(const aPerId, aGroSel : string);
 // a question with Polish buttons (Tak / Nie / Anuluj) - MessageBox shows the language of Windows
 function  askPL(const msg : string; buttons : TMsgDlgButtons) : integer;
+// the name of the field of the topics - Opis 3 (CLASSES.DESC3) in Plik | Ustawienia konfiguracyjne | Opis dla zajêcia;
+// no name - "Temat zajêæ" (aSave - saved as the name of the field: CLASS_DESC3, the field shown in the windows)
+function  TopicsFieldName(aSave : boolean) : string;
 
 implementation
 
-uses DM, UUtilityParent, UUtilities, UFMain;
+uses DM, UUtilityParent, UUtilities, UFMain, UFProgramSettings;
+
+const C_TOPICS_FIELD = 'Temat zajêæ';
+
+function TopicsFieldName(aSave : boolean) : string;
+begin
+  result := Trim(FProgramSettings.pClassDesc3GlobalPlural.Text);
+  if result <> '' then exit;
+  result := C_TOPICS_FIELD;
+  if not aSave then exit;
+  FProgramSettings.pClassDesc3GlobalPlural.Text := result;
+  DModule.dbSetSystemParam('CLASS_DESC3', result);
+end;
 
 //Yes / No / Cancel with Polish captions (MessageBox shows the language of Windows)
 function askPL(const msg : string; buttons : TMsgDlgButtons) : integer;
@@ -270,7 +286,7 @@ var q : TADOQuery;
 begin
   result := false;
   forSql := NVL(forIds[curFor], 'null');
-  // the length in the database (bytes, like CLASSES.DESC2)
+  // the length in the database (bytes, like CLASSES.DESC3)
   tooLong := '';
   no := 0;
   q := newQuery('select lengthb(:t) from dual', true);
@@ -288,7 +304,7 @@ begin
     q.Free;
   end;
   if tooLong <> '' then begin
-    SError('Za d³ugie tematy nr: ' + tooLong + '. Temat mo¿e mieæ najwy¿ej 200 bajtów (tyle mieœci pole "Info dla studentów"; ' +
+    SError('Za d³ugie tematy nr: ' + tooLong + '. Temat mo¿e mieæ najwy¿ej 200 bajtów (tyle mieœci pole "' + TopicsFieldName(false) + '"; ' +
            'polska litera zajmuje 2 bajty). Skróæ je i zapisz ponownie.');
     exit;
   end;
@@ -481,7 +497,7 @@ begin
   with LInfo do begin
     Parent := self; Left := 12; Top := 32; Width := 796; Height := 58; AutoSize := false; WordWrap := true;
     Anchors := [akLeft, akTop, akRight];
-    Caption := 'Program wpisuje tematy z listy tematów przedmiotu do pola "Info dla studentów" zajêæ tego okresu: kolejnym ' +
+    Caption := 'Program wpisuje tematy z listy tematów przedmiotu do pola "' + TopicsFieldName(false) + '" (Opis 3) zajêæ tego okresu: kolejnym ' +
                'spotkaniom grupy z przedmiotu (i formy) - kolejne tematy. Numeracja jest liczona od nowa przy ka¿dym ' +
                'uruchomieniu, wiêc po zmianach w rozk³adzie (przeniesienie, usuniêcie, dodanie zajêæ) wystarczy uruchomiæ ' +
                'j¹ ponownie. Zaznacz przedmioty; "Podgl¹d" pokazuje zmiany przed ich wprowadzeniem. Listê tematów przedmiotu ' +
@@ -673,13 +689,16 @@ begin
   nSub := 0;
   for t := 0 to List.Items.Count - 1 do if List.Items[t].Checked then inc(nSub);
   owners := allowedOwners(ids, notOwned);
-  msg := 'Tematy zostan¹ wpisane do pola "Info dla studentów" zajêæ zaznaczonych przedmiotów (' + IntToStr(nSub) +
+  msg := 'Tematy zostan¹ wpisane do pola "' + TopicsFieldName(false) + '" (Opis 3) zajêæ zaznaczonych przedmiotów (' + IntToStr(nSub) +
          ') w okresie ' + Copy(LPer.Caption, 8, 200) + '.' + cr + cr +
-         'UWAGA: dotychczasowa zawartoœæ pola "Info dla studentów" tych zajêæ zostanie zast¹piona tematem ' +
-         '(np. wpisane rêcznie informacje dla studentów). Zmiany mo¿esz najpierw obejrzeæ przyciskiem "Podgl¹d".' + cr + cr +
+         'UWAGA: dotychczasowa zawartoœæ pola "' + TopicsFieldName(false) + '" tych zajêæ zostanie zast¹piona tematem ' +
+         '(np. wpisana rêcznie). Zmiany mo¿esz najpierw obejrzeæ przyciskiem "Podgl¹d".' + cr + cr +
+         iif(Trim(FProgramSettings.pClassDesc3GlobalPlural.Text) = '', 'Polu Opis 3 zostanie nadana nazwa "' + C_TOPICS_FIELD +
+             '" (Plik | Ustawienia konfiguracyjne | Opis dla zajêcia).' + cr + cr, '') +
          iif(notOwned <> '', 'Zajêcia innych planistów (' + notOwned + ') nie zostan¹ zmienione.' + cr + cr, '') +
          'Zmiana zostanie od razu zapisana w bazie danych. Czy kontynuowaæ?';
   if askPL(msg, [mbYes, mbNo]) <> mrYes then exit;
+  TopicsFieldName(true);   // Opis 3 without a name - "Temat zajêæ" (the topics are shown in the windows)
   Screen.Cursor := crHourGlass;
   try
     DModule.CommitTrans;

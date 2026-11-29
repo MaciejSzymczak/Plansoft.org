@@ -193,7 +193,8 @@ create or replace package SPL_PKG is
     --   topics_owners  - the owners of those classes ('|' separated, '-' empty owner); the application passes those which
     --                    the planner may change (only the owner of a class may change it) as pOwners ('|' separated)
     --   topics_prepare - the preview (HTML, report_chunk), returns its length
-    --   topics_apply   - CLASSES.DESC2 ("Info dla studentów") := the topic of the meeting by a direct UPDATE (only the text
+    --   topics_apply   - CLASSES.DESC3 (Opis 3, named in Plik | Ustawienia konfiguracyjne | Opis dla zajęcia; the application
+    --                    names it "Temat zajęć" when it has no name) := the topic of the meeting by a direct UPDATE (only the text
     --                    of the class changes - no conflicts possible, no API needed), only the classes of the owners
     --                    pOwners and only when the text is different. Does not commit. topics_result - its result:
     --                    'changed;same;not owned;no topic;mismatch' (numbers of classes)
@@ -220,7 +221,7 @@ gMvSeq tMvNums; gMvCla tMvNums; gMvDay tMvDates; gMvOld tMvNums; gMvNew tMvNums;
 gMvN   pls_integer := 0;
 -- topics_load: the classes with a list of topics (topics_prepare / topics_apply)
 type tTp is record (id number, day date, hour number, sub_id number, sub_name subjects.name%type, for_name forms.name%type,
-                    groups classes.calc_groups%type, mx number, mn number, desc2 classes.desc2%type,
+                    groups classes.calc_groups%type, mx number, mn number, cur classes.desc3%type,
                     topic sub_topics.topic%type, cnt number, owner classes.owner%type, allowed number);
 type tTps is table of tTp index by pls_integer;
 gTp tTps;
@@ -2289,14 +2290,14 @@ procedure topics_load (pPerId number, pSubIds varchar2, pOwners varchar2) is
 begin
     gTp.delete;
     select date_from, date_to into vFrom, vTo from periods where id = pPerId;
-    select c.id, c.day, c.hour, c.sub_id, sub.name, xfor.name, c.calc_groups, m.mx, m.mn, c.desc2,
+    select c.id, c.day, c.hour, c.sub_id, sub.name, xfor.name, c.calc_groups, m.mx, m.mn, c.desc3,
            (select t.topic from sub_topics t where t.sub_id = c.sub_id and nvl(t.for_id, 0) = c.lst and t.topic_no = m.mx),
            (select count(*) from sub_topics t where t.sub_id = c.sub_id and nvl(t.for_id, 0) = c.lst),
            c.owner,
            case when instr(vOwn, '|'||nvl(c.owner, '-')||'|') > 0 then 1 else 0 end
       bulk collect into gTp
       from (-- the classes with a list of topics: of the form (lst = the form) or of all forms (lst = 0)
-            select cla.id, cla.day, cla.hour, cla.sub_id, cla.for_id, cla.calc_groups, cla.desc2, cla.owner,
+            select cla.id, cla.day, cla.hour, cla.sub_id, cla.for_id, cla.calc_groups, cla.desc3, cla.owner,
                    case when exists (select 1 from sub_topics t where t.sub_id = cla.sub_id and t.for_id = cla.for_id)
                         then cla.for_id else 0 end lst
               from classes cla
@@ -2349,7 +2350,8 @@ function topics_prepare (pPerId number, pSubIds varchar2, pOwners varchar2) retu
   nCla  number; nChg number; nSame number; nOwn number; nNo number; nMis number;
   tCla  number := 0; tMeet number := 0; tChg number := 0; tSame number := 0; tOwn number := 0; tNo number := 0; tMis number := 0;
   tSub  number := 0;
-  vCur  varchar2(4000);   -- "Info dla studentów" now (the first class of the meeting)
+  vCur  varchar2(4000);   -- the topic field (DESC3) now (the first class of the meeting)
+  vFld  varchar2(400);    -- the name of the field DESC3 (CLASS_DESC3)
   vDiff boolean;          -- the classes of the meeting have different texts now
   vOwners varchar2(4000);
   vNote varchar2(4000);
@@ -2364,6 +2366,12 @@ function topics_prepare (pPerId number, pSubIds varchar2, pOwners varchar2) retu
   end;
 begin
     select * into vPer from periods where id = pPerId;
+    begin
+      select trim(value) into vFld from system_parameters where name = 'CLASS_DESC3';
+    exception
+      when no_data_found then vFld := null;
+    end;
+    vFld := nvl(vFld, 'Temat zajęć');
     topics_load(pPerId, pSubIds, pOwners);
     for r in (select no, trim(hour_from) hf from grids) loop lbl(to_char(r.no)) := r.hf; end loop;
     dbms_lob.createtemporary(gReport, true, dbms_lob.session);
@@ -2374,17 +2382,17 @@ begin
         if i <> gTp.first then d('</table>'); end if;
         tSub := tSub + 1;
         d('<h2>'||hx(gTp(i).sub_name)||'</h2><table><tr><th>Forma</th><th>Grupy</th><th>Data</th><th>Kratki</th>'||
-          '<th>Spotkanie</th><th>Temat</th><th>Teraz w polu "Info dla studentów"</th><th>Uwagi</th></tr>');
+          '<th>Spotkanie</th><th>Temat</th><th>Teraz w polu "'||hx(vFld)||'"</th><th>Uwagi</th></tr>');
       end if;
       -- the classes of one meeting
       j := i; h1 := gTp(i).hour; h2 := gTp(i).hour;
       nCla := 0; nChg := 0; nSame := 0; nOwn := 0; nNo := 0; nMis := 0;
-      vCur := gTp(i).desc2; vDiff := false; vOwners := null;
+      vCur := gTp(i).cur; vDiff := false; vOwners := null;
       while j is not null loop
         exit when not same(i, j);
         nCla := nCla + 1;
         h1 := least(h1, gTp(j).hour); h2 := greatest(h2, gTp(j).hour);
-        if nvl(gTp(j).desc2, chr(1)) <> nvl(vCur, chr(1)) then vDiff := true; end if;
+        if nvl(gTp(j).cur, chr(1)) <> nvl(vCur, chr(1)) then vDiff := true; end if;
         if gTp(j).mx <> gTp(j).mn then nMis := nMis + 1; end if;
         if gTp(j).topic is null then nNo := nNo + 1;
         elsif gTp(j).allowed = 0 then
@@ -2392,7 +2400,7 @@ begin
           if instr(', '||vOwners||', ', ', '||nvl(gTp(j).owner, '-')||', ') = 0 and nvl(length(vOwners), 0) < 300 then
             vOwners := vOwners || case when vOwners is not null then ', ' end || nvl(gTp(j).owner, '-');
           end if;
-        elsif nvl(gTp(j).desc2, chr(1)) = gTp(j).topic then nSame := nSame + 1;
+        elsif nvl(gTp(j).cur, chr(1)) = gTp(j).topic then nSame := nSame + 1;
         else nChg := nChg + 1;
         end if;
         j := gTp.next(j);
@@ -2447,7 +2455,7 @@ begin
     w('<div class="info"><b>Jak to działa.</b> Spotkanie - zajęcia grupy z przedmiotu i formy w kolejnych kratkach jednego dnia '||
       '(np. kratki 1-2). Spotkania grupy są numerowane według dat w okresie; spotkanie nr N dostaje temat nr N z listy tematów '||
       'przedmiotu (dla formy zajęć, a gdy forma nie ma własnej listy - z listy dla wszystkich form). Temat jest wpisywany do pola '||
-      '"Info dla studentów" - poprzednia zawartość tego pola jest zastępowana. Zajęcia wspólne kilku grup (np. wykład) mają jeden '||
+      '"'||hx(vFld)||'" - poprzednia zawartość tego pola jest zastępowana. Zajęcia wspólne kilku grup (np. wykład) mają jeden '||
       'numer: najwyższy z numerów ich grup.<br><b>Bez zmian zostają:</b> zajęcia, dla których lista nie ma tematu o takim numerze, '||
       'oraz zajęcia innych planistów (tylko właściciel zajęć może je zmieniać).<br>Po zmianach w rozkładzie (przeniesienie, '||
       'usunięcie, dodanie zajęć) uruchom "Uzupełnij tematy" ponownie - numeracja zostanie przeliczona.</div>');
@@ -2475,14 +2483,14 @@ begin
       if gTp(i).mx <> gTp(i).mn then nMis := nMis + 1; end if;
       if gTp(i).topic is null then nNo := nNo + 1;
       elsif gTp(i).allowed = 0 then nOwn := nOwn + 1;
-      elsif nvl(gTp(i).desc2, chr(1)) = gTp(i).topic then nSame := nSame + 1;
+      elsif nvl(gTp(i).cur, chr(1)) = gTp(i).topic then nSame := nSame + 1;
       else
         n := n + 1; vIds(n) := gTp(i).id; vTxt(n) := gTp(i).topic;
       end if;
       i := gTp.next(i);
     end loop;
     forall k in 1 .. n
-      update classes set desc2 = vTxt(k) where id = vIds(k);
+      update classes set desc3 = vTxt(k) where id = vIds(k);
     gTp.delete;
     gTpResult := n||';'||nSame||';'||nOwn||';'||nNo||';'||nMis;
 end;

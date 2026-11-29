@@ -90,8 +90,9 @@ end;
 -- Topics of classes (syllabus) - SUB_TOPICS, application from version 2026-11-28: the list of topics of a subject, one
 -- topic per meeting, in order (Slowniki | Przedmioty, button "Tematy zajec"); for one form of classes or for all forms
 -- of the subject (FOR_ID empty - used when the form has no list of its own). "Uzupelnij tematy" (toolbar of the main
--- window) writes the topic of each meeting to CLASSES.DESC2 ("Info dla studentow") - spl_pkg.topics_*.
--- TOPIC has the size of CLASSES.DESC2.
+-- window) writes the topic of each meeting to CLASSES.DESC3 (Opis 3; when it has no name in Plik | Ustawienia
+-- konfiguracyjne | Opis dla zajecia, the application names it "Temat zajec") - spl_pkg.topics_*.
+-- TOPIC has the size of CLASSES.DESC3 - widened below from 100 to 200 bytes (also in the history and version tables).
 declare
   procedure ddl(s varchar2, ignore_code number) is
   begin
@@ -118,6 +119,16 @@ begin
   -- one topic per number in the list of the subject and form (an empty form counts as one value)
   ddl('create unique index sub_topics_uk on sub_topics (sub_id, nvl(for_id, 0), topic_no)', -955);
   ddl('create index sub_topics_for_i on sub_topics (for_id)', -955);
+end;
+/
+
+-- DESC3 of the classes (the topic of the classes): 200 bytes like DESC2 - only widened, never narrowed
+begin
+  for r in (select table_name from user_tab_columns
+             where column_name = 'DESC3' and data_length < 200
+               and table_name in ('CLASSES', 'CLASSES_HISTORY', 'CLASSES_H_TEMP', 'CLASSES_VER')) loop
+    execute immediate 'alter table ' || r.table_name || ' modify (desc3 varchar2(200))';
+  end loop;
 end;
 /
 

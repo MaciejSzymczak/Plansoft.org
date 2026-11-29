@@ -356,7 +356,7 @@ begin
   b.Width   := 110;
   b.Height  := BMassEdit.Height;
   b.Caption := 'Tematy zajêæ';
-  b.Hint    := 'Lista tematów zajêæ przedmiotu (sylabus) - "Uzupe³nij tematy zajêæ" wpisuje je do pola "Info dla studentów"';
+  b.Hint    := 'Lista tematów zajêæ przedmiotu (sylabus) - "Uzupe³nij tematy zajêæ" wpisuje je do pola opisu zajêæ "Temat zajêæ" (Opis 3)';
   b.ShowHint := true;
   b.OnClick := BTopicsClick;
   //the same in the form of the subject (tab Update), next to "Jedn. organizacyjna"
@@ -369,7 +369,7 @@ begin
   b.Height  := 25;
   b.Caption := 'Tematy zajêæ (sylabus)...';
   b.Font.Style := [fsBold];
-  b.Hint    := 'Lista tematów zajêæ przedmiotu (sylabus) - "Uzupe³nij tematy zajêæ" wpisuje je do pola "Info dla studentów"';
+  b.Hint    := 'Lista tematów zajêæ przedmiotu (sylabus) - "Uzupe³nij tematy zajêæ" wpisuje je do pola opisu zajêæ "Temat zajêæ" (Opis 3)';
   b.ShowHint := true;
   b.OnClick := BTopicsClick;
 end;
