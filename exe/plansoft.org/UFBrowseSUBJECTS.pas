@@ -105,6 +105,7 @@ type
     procedure insert_str_elem(parent : boolean);
     procedure delete_str_elem(parent : boolean);
     function  getStrNameLov : shortString;
+    procedure BTopicsClick(Sender: TObject);
   public
     Function  CheckRecord : Boolean; override;
     Procedure DefaultValues; override;
@@ -125,7 +126,7 @@ implementation
 {$R *.DFM}
 
 uses DM, UUtilityParent, UFMain, UCommon, UFProgramSettings, UFMassImport, AutoCreate,
-  UFSharing, UFExclusiveParent, UFMassUpdateSUB, UFFloatingMessage;
+  UFSharing, UFExclusiveParent, UFMassUpdateSUB, UFFloatingMessage, USubTopics;
 
 Function  TFBrowseSUBJECTS.CheckRecord : Boolean;
 Begin
@@ -342,9 +343,42 @@ begin
 end;
 
 procedure TFBrowseSUBJECTS.FormCreate(Sender: TObject);
+var b : TBitBtn;
 begin
   inherited;
   Counter := 3;
+  //2026-11: "Tematy zajêæ" of the subject (SUB_TOPICS, USubTopics) - after "Edytuj zestaw"
+  b := TBitBtn.Create(self);
+  b.Name    := 'BTopics';
+  b.Parent  := BMassEdit.Parent;
+  b.Left    := BMassEdit.Left + BMassEdit.Width + 6;
+  b.Top     := BMassEdit.Top;
+  b.Width   := 110;
+  b.Height  := BMassEdit.Height;
+  b.Caption := 'Tematy zajêæ';
+  b.Hint    := 'Lista tematów zajêæ przedmiotu (sylabus) - "Uzupe³nij tematy zajêæ" wpisuje je do pola "Info dla studentów"';
+  b.ShowHint := true;
+  b.OnClick := BTopicsClick;
+  //the same in the form of the subject (tab Update), next to "Jedn. organizacyjna"
+  b := TBitBtn.Create(self);
+  b.Name    := 'BTopicsUpd';
+  b.Parent  := ORGUNI_ID_VALUE.Parent;
+  b.Left    := BClearORGUNI_ID.Left + BClearORGUNI_ID.Width + 24;
+  b.Top     := ORGUNI_ID_VALUE.Top - 1;
+  b.Width   := 190;
+  b.Height  := 25;
+  b.Caption := 'Tematy zajêæ (sylabus)...';
+  b.Font.Style := [fsBold];
+  b.Hint    := 'Lista tematów zajêæ przedmiotu (sylabus) - "Uzupe³nij tematy zajêæ" wpisuje je do pola "Info dla studentów"';
+  b.ShowHint := true;
+  b.OnClick := BTopicsClick;
+end;
+
+procedure TFBrowseSUBJECTS.BTopicsClick(Sender: TObject);
+begin
+  if Query.IsEmpty or isBlank(Query.FieldByName('ID').AsString) then begin SError('Wybierz przedmiot'); exit; end;
+  if Query.State = dsInsert then begin SError('Najpierw zapisz nowy przedmiot, potem wpisz jego tematy zajêæ'); exit; end;
+  SubTopicsEdit(Query.FieldByName('ID').AsString);
 end;
 
 procedure TFBrowseSUBJECTS.delete_str_elem(parent: boolean);

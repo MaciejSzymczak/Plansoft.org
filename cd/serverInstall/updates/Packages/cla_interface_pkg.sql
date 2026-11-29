@@ -33,6 +33,20 @@ create or replace package cla_interface_pkg is
     -- nazwa obiektu, którą import dopasuje dokładnie do tego obiektu (te same reguły - findId); null: brak takiej nazwy
     -- pkind: L wykładowca, G grupa, R sala, S przedmiot, F forma
     function  exportName (pkind varchar2, pid number) return varchar2;
+    -- ids of the lecturers (pkind L), groups (G), rooms (R) assigned directly to the class (IS_CHILD = 'N'), ';' separated,
+    -- in the order of assignment (pSortById = 'N') or by id ('Y'); pNoConflict = 'Y' - without NO_CONFLICT_FLAG rows.
+    -- Full lists (CLASSES.CALC_*_IDS are cut at 255 characters); LISTAGG. Used in SQL.
+    function  claIds (pkind varchar2, pClaId number, pSortById varchar2 default 'N', pNoConflict varchar2 default 'N') return varchar2;
+    -- find or create objects for other imports (e.g. spl_pkg.import_from_interface - the plan): the same rules as the import
+    -- of the timetable (findId, new lecturer: title, first name, last name, abbreviation; the permission of the user).
+    --   createStart - before the import; rowStart / rowEnd('Y' - the row imported: its new objects are kept in the list)
+    --   findOrCreate - pkind L lecturer, G group, R room, S subject, F form (a new form: kind C); an error -20500 (message)
+    --   createdObjects - 'Wykładowca: Jan Kowalski|Grupa: INF-1A|...' created by the imported rows
+    procedure createStart;
+    procedure rowStart;
+    procedure rowEnd (pOk varchar2);
+    function  findOrCreate (pkind varchar2, txt varchar2) return number;
+    function  createdObjects return varchar2;
     -- STREFA NIEBEZPIECZNA: kasuje całą zawartość bazy danych (zajęcia, historię, wykładowców, grupy, sale, przedmioty, formy ...)
     -- przed importem ułożonego rozkładu zajęć do pustej bazy (pole "Skasuj całą zawartość bazy danych"). Tylko użytkownik PLANNER.
     -- Zatwierdza transakcję (truncate) - nie da się jej cofnąć ani uruchomić testowo.
@@ -55,9 +69,59 @@ create or replace package body cla_interface_pkg is
     pragma exception_init(e_duplicate, -20501);
 
     -----------------------------------------------------------------------------------------------------------------------------
+    -- number of matches of the pattern in s (0 - s empty)
+    function rcount(s varchar2, pattern varchar2) return number is
+    begin
+      return nvl(regexp_count(s, pattern), 0);
+    end;
+
+    -----------------------------------------------------------------------------------------------------------------------------
     procedure fail(msg varchar2) is
     begin
       raise_application_error(-20500, msg);
+    end;
+
+    -----------------------------------------------------------------------------------------------------------------------------
+    -- claIds for more than 4000 characters (LISTAGG: ORA-01489; hundreds of resources of one class): the list cut at 3980
+    function claIdsCut (pkind varchar2, pClaId number, pSortById varchar2, pNoConflict varchar2) return varchar2 is
+      res varchar2(4000);
+      c   sys_refcursor;
+      v   number;
+    begin
+      open c for 'select ' || case upper(pkind) when 'L' then 'lec_id' when 'G' then 'gro_id' else 'rom_id' end ||
+                 ' from ' || case upper(pkind) when 'L' then 'lec_cla' when 'G' then 'gro_cla' else 'rom_cla' end ||
+                 ' where cla_id = :c and is_child = ''N''' ||
+                 case when pNoConflict = 'Y' then ' and no_conflict_flag is null' end ||
+                 ' order by ' || case when pSortById = 'Y' then '1' else 'id' end
+                 using pClaId;
+      loop
+        fetch c into v;
+        exit when c%notfound;
+        if nvl(length(res), 0) < 3980 then res := res || case when res is not null then ';' end || v; end if;
+      end loop;
+      close c;
+      return res;
+    end;
+
+    function claIds (pkind varchar2, pClaId number, pSortById varchar2 default 'N', pNoConflict varchar2 default 'N') return varchar2 is
+      res varchar2(4000);
+      vAll varchar2(1) := case when nvl(pNoConflict, 'N') = 'Y' then 'N' else 'Y' end;   -- Y - also NO_CONFLICT_FLAG rows
+    begin
+      if upper(pkind) = 'L' then
+        select listagg(lec_id, ';') within group (order by case when pSortById = 'Y' then lec_id else id end)
+          into res from lec_cla where cla_id = pClaId and is_child = 'N' and (vAll = 'Y' or no_conflict_flag is null);
+      elsif upper(pkind) = 'G' then
+        select listagg(gro_id, ';') within group (order by case when pSortById = 'Y' then gro_id else id end)
+          into res from gro_cla where cla_id = pClaId and is_child = 'N' and (vAll = 'Y' or no_conflict_flag is null);
+      else
+        select listagg(rom_id, ';') within group (order by case when pSortById = 'Y' then rom_id else id end)
+          into res from rom_cla where cla_id = pClaId and is_child = 'N' and (vAll = 'Y' or no_conflict_flag is null);
+      end if;
+      return res;
+    exception
+      when others then
+        if sqlcode = -1489 then return claIdsCut(pkind, pClaId, pSortById, pNoConflict); end if;
+        raise;
     end;
 
     function norm(s varchar2) return varchar2 is
@@ -103,11 +167,11 @@ create or replace package body cla_interface_pkg is
     procedure grantToOwners(owners varchar2, lecIds varchar2, groIds varchar2, romIds varchar2) is
       plaId number;
     begin
-      for o in 1 .. regexp_count(owners, '[^;]+') loop
+      for o in 1 .. rcount(owners, '[^;]+') loop
         select max(id) into plaId from planners where name = regexp_substr(owners, '[^;]+', 1, o);
-        for i in 1 .. regexp_count(nvl(lecIds, ' '), '[^;]+') loop grantTo(plaId, 'LEC', to_number(regexp_substr(lecIds, '[^;]+', 1, i))); end loop;
-        for i in 1 .. regexp_count(nvl(groIds, ' '), '[^;]+') loop grantTo(plaId, 'GRO', to_number(regexp_substr(groIds, '[^;]+', 1, i))); end loop;
-        for i in 1 .. regexp_count(nvl(romIds, ' '), '[^;]+') loop grantTo(plaId, 'ROM', to_number(regexp_substr(romIds, '[^;]+', 1, i))); end loop;
+        for i in 1 .. rcount(nvl(lecIds, ' '), '[^;]+') loop grantTo(plaId, 'LEC', to_number(regexp_substr(lecIds, '[^;]+', 1, i))); end loop;
+        for i in 1 .. rcount(nvl(groIds, ' '), '[^;]+') loop grantTo(plaId, 'GRO', to_number(regexp_substr(groIds, '[^;]+', 1, i))); end loop;
+        for i in 1 .. rcount(nvl(romIds, ' '), '[^;]+') loop grantTo(plaId, 'ROM', to_number(regexp_substr(romIds, '[^;]+', 1, i))); end loop;
       end loop;
     end;
 
@@ -197,7 +261,7 @@ create or replace package body cla_interface_pkg is
 
       -- nowy wykładowca: początkowe "dr", "mgr", "inż.", "r. pr.", "SSO", "prok." ... = tytuł, potem imię i nazwisko
       -- inicjał imienia ("G.") nie jest tytułem
-      words := regexp_count(trim(txt), '\S+');
+      words := rcount(trim(txt), '\S+');
       i := 1;
       while i <= words loop
         w := regexp_substr(trim(txt), '\S+', 1, i);
@@ -311,13 +375,65 @@ create or replace package body cla_interface_pkg is
     end;
 
     -----------------------------------------------------------------------------------------------------------------------------
+    procedure createStart is
+    begin
+      g_created.delete;
+      g_row_new.delete;
+      select max(id) into g_pla_id from planners where name = user;
+      select min(id) into g_orguni_id from org_units;
+    end;
+
+    procedure rowStart is
+    begin
+      g_row_new.delete;
+    end;
+
+    procedure rowEnd (pOk varchar2) is
+      k varchar2(400);
+    begin
+      if pOk = 'Y' then
+        k := g_row_new.first;
+        while k is not null loop
+          g_created(k) := g_row_new(k);
+          k := g_row_new.next(k);
+        end loop;
+      end if;
+      g_row_new.delete;
+    end;
+
+    function findOrCreate (pkind varchar2, txt varchar2) return number is
+    begin
+      if trim(txt) is null then return null; end if;
+      case upper(pkind)
+        when 'L' then return lecturerId(txt);
+        when 'G' then return groupId(txt);
+        when 'R' then return roomId(txt);
+        when 'S' then return subjectId(txt);
+        else          return formId(txt, 'C');
+      end case;
+    end;
+
+    function createdObjects return varchar2 is
+      res varchar2(4000);
+      k   varchar2(400);
+    begin
+      k := g_created.first;
+      while k is not null loop
+        exit when nvl(length(res), 0) + length(k) > 3900;
+        res := res || case when res is not null then '|' end || k;
+        k := g_created.next(k);
+      end loop;
+      return res;
+    end;
+
+    -----------------------------------------------------------------------------------------------------------------------------
     -- lista "a, b, c" -> identyfikatory "1;2;3" (bez powtórzeń); kind: L / G / R
     function idList(kind varchar2, txt varchar2) return varchar2 is
       res  varchar2(4000);
       elem varchar2(400);
       id_  number;
     begin
-      for i in 1 .. regexp_count(nvl(txt, ' '), '[^,]+') loop
+      for i in 1 .. rcount(nvl(txt, ' '), '[^,]+') loop
         elem := trim(regexp_substr(txt, '[^,]+', 1, i));
         if elem is not null then
           case kind
@@ -414,7 +530,7 @@ create or replace package body cla_interface_pkg is
         msg := substr(xxmsz_tools.merge(msg, resDsp || ' ma już zajęcia w tym terminie: ' || classDsp(claId), '; '), 1, 3000);
       end;
     begin
-      for i in 1 .. regexp_count(nvl(lecIds, ' '), '[^;]+') loop
+      for i in 1 .. rcount(nvl(lecIds, ' '), '[^;]+') loop
         resId := regexp_substr(lecIds, '[^;]+', 1, i);
         select max(cla_id) into claId from lec_cla
          where lec_id = to_number(resId) and day = pday and hour = phour and no_conflict_flag is null;
@@ -422,7 +538,7 @@ create or replace package body cla_interface_pkg is
           for l in (select trim(title || ' ' || first_name || ' ' || last_name) n from lecturers where id = resId) loop add('Wykładowca ' || l.n); end loop;
         end if;
       end loop;
-      for i in 1 .. regexp_count(nvl(groIds, ' '), '[^;]+') loop
+      for i in 1 .. rcount(nvl(groIds, ' '), '[^;]+') loop
         resId := regexp_substr(groIds, '[^;]+', 1, i);
         select max(cla_id) into claId from gro_cla
          where gro_id = to_number(resId) and day = pday and hour = phour and no_conflict_flag is null;
@@ -430,7 +546,7 @@ create or replace package body cla_interface_pkg is
           for g in (select nvl(abbreviation, name) n from groups where id = resId) loop add('Grupa ' || g.n); end loop;
         end if;
       end loop;
-      for i in 1 .. regexp_count(nvl(romIds, ' '), '[^;]+') loop
+      for i in 1 .. rcount(nvl(romIds, ' '), '[^;]+') loop
         resId := regexp_substr(romIds, '[^;]+', 1, i);
         select max(cla_id) into claId from rom_cla
          where rom_id = to_number(resId) and day = pday and hour = phour and no_conflict_flag is null;
@@ -460,11 +576,14 @@ create or replace package body cla_interface_pkg is
     function sortedIds(ids varchar2) return varchar2 is
       res varchar2(4000);
     begin
-      select listagg(n, ';') within group (order by n) into res
-        from (select distinct to_number(trim(regexp_substr(ids, '[^;]+', 1, level))) n
-                from dual
-             connect by level <= regexp_count(nvl(ids, ' '), '[^;]+'))
-       where n is not null;
+      for r in (select distinct n
+                  from (select to_number(trim(regexp_substr(ids, '[^;]+', 1, level))) n
+                          from dual
+                       connect by regexp_substr(ids, '[^;]+', 1, level) is not null)
+                 where n is not null
+                 order by n) loop
+        res := res || case when res is not null then ';' end || r.n;
+      end loop;
       return res;
     end;
 
@@ -488,15 +607,11 @@ create or replace package body cla_interface_pkg is
       if claId is null then return null; end if;
 
       -- komplety z LEC_CLA / GRO_CLA / ROM_CLA (calc_*_ids w CLASSES są obcinane do 255 znaków)
-      for c in (select sub_id, for_id
-                     , (select listagg(lec_id, ';') within group (order by lec_id) from lec_cla where cla_id = claId and is_child = 'N') lec
-                     , (select listagg(gro_id, ';') within group (order by gro_id) from gro_cla where cla_id = claId and is_child = 'N') gro
-                     , (select listagg(rom_id, ';') within group (order by rom_id) from rom_cla where cla_id = claId and is_child = 'N') rom
-                  from classes where id = claId) loop
+      for c in (select sub_id, for_id from classes where id = claId) loop
         if nvl(c.sub_id, -1) = nvl(psub, -1) and nvl(c.for_id, -1) = pfor
-           and nvl(c.lec, '-') = nvl(sortedIds(lecIds), '-')
-           and nvl(c.gro, '-') = nvl(sortedIds(groIds), '-')
-           and nvl(c.rom, '-') = nvl(sortedIds(romIds), '-') then
+           and nvl(claIds('L', claId, 'Y'), '-') = nvl(sortedIds(lecIds), '-')
+           and nvl(claIds('G', claId, 'Y'), '-') = nvl(sortedIds(groIds), '-')
+           and nvl(claIds('R', claId, 'Y'), '-') = nvl(sortedIds(romIds), '-') then
           return claId;
         end if;
       end loop;
@@ -601,7 +716,7 @@ create or replace package body cla_interface_pkg is
 
           -- kilku właścicieli: "A;B" (jak w rozkładzie) albo "A, B"
           vowner := null;
-          for i in 1 .. regexp_count(nvl(rec.owner_txt, ' '), '[^;,]+') loop
+          for i in 1 .. rcount(nvl(rec.owner_txt, ' '), '[^;,]+') loop
             elem := trim(regexp_substr(rec.owner_txt, '[^;,]+', 1, i));
             if elem is not null then
               select max(name) into vpla from planners where upper(name) = upper(elem);
@@ -786,7 +901,7 @@ create or replace package body cla_interface_pkg is
       elem varchar2(400);
       id_  number;
     begin
-      for i in 1 .. regexp_count(nvl(txt, ' '), '[^,]+') loop
+      for i in 1 .. rcount(nvl(txt, ' '), '[^,]+') loop
         elem := trim(regexp_substr(txt, '[^,]+', 1, i));
         if elem is not null then
           id_ := existingId(kind, elem);
@@ -935,9 +1050,9 @@ create or replace package body cla_interface_pkg is
           end loop;
           if msg is not null then fail('Brak uprawnień: ' || msg); end if;
 
-          select listagg(lec_id, ';') within group (order by lec_id) into lecIds from lec_cla where cla_id = rec.cla_id and is_child = 'N' and no_conflict_flag is null;
-          select listagg(gro_id, ';') within group (order by gro_id) into groIds from gro_cla where cla_id = rec.cla_id and is_child = 'N' and no_conflict_flag is null;
-          select listagg(rom_id, ';') within group (order by rom_id) into romIds from rom_cla where cla_id = rec.cla_id and is_child = 'N' and no_conflict_flag is null;
+          lecIds := claIds('L', rec.cla_id, 'Y', 'Y');
+          groIds := claIds('G', rec.cla_id, 'Y', 'Y');
+          romIds := claIds('R', rec.cla_id, 'Y', 'Y');
           checkConflicts(rec.day + pdays, rec.hour, lecIds, groIds, romIds);
 
           update classes set day = day + pdays, last_updated_by = user where id = rec.cla_id;

@@ -120,6 +120,7 @@ type
     procedure currentPeriod_VALUEClick(Sender: TObject);
     procedure PageNameHelpClick(Sender: TObject);
     procedure GenQRCodesClick(Sender: TObject);
+    procedure FormKeyDownEsc(Sender: TObject; var Key: Word; Shift: TShiftState);
   private
     formPrepared : boolean;
     progressDone, progressTotal : integer;   // FProgress while the website is created
@@ -773,9 +774,52 @@ begin
   End;
 end;
 
+//2026-11: .htaccess in the folder of the website (Apache compatible servers, e.g. home.pl; other servers ignore it):
+//the timetables (.htm, .html) are sent with "Cache-Control: no-cache" - a browser (especially in a phone) checks
+//every time whether the page changed (a short "304 Not Modified" answer if not) instead of showing an old copy.
+//Without it a phone could show an old timetable, e.g. without the "?CurrentWeek=Y" redirect, after the website is updated.
+//An existing .htaccess (settings of the IT department) is kept - the block is added only once (marker).
+procedure writeHtaccess(folder : string);
+const marker = '# Plansoft.org: timetables are always checked for changes';
+var fileName : string;
+    lines : TStringList;
+begin
+  fileName := IncludeTrailingPathDelimiter(folder) + '.htaccess';
+  lines := TStringList.Create;
+  try
+    try
+      if FileExists(fileName) then lines.LoadFromFile(fileName);
+      if Pos(marker, lines.Text) > 0 then exit;
+      if lines.Count > 0 then lines.Add('');
+      lines.Add(marker);
+      lines.Add('<IfModule mod_headers.c>');
+      lines.Add('  <FilesMatch "\.(htm|html|HTM|HTML)$">');
+      lines.Add('    Header set Cache-Control "no-cache"');
+      lines.Add('  </FilesMatch>');
+      lines.Add('</IfModule>');
+      lines.SaveToFile(fileName);
+    except
+      // the website works without .htaccess
+    end;
+  finally
+    lines.Free;
+  end;
+end;
+
+// 2026-11: Esc closes the window like the other windows (BClose is a TSpeedButton, it cannot be Cancel)
+procedure TFWWWGenerator.FormKeyDownEsc(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if (Key = VK_ESCAPE) and (Shift = []) and (Screen.ActiveForm = Self) then begin
+    Key := 0;
+    Close;
+  end;
+end;
+
 procedure TFWWWGenerator.FormCreate(Sender: TObject);
 begin
   inherited;
+  KeyPreview := true;
+  OnKeyDown  := FormKeyDownEsc;
   defaultFolder := '';
   formPrepared  := false;
   settingsLoaded := false;
@@ -2475,7 +2519,7 @@ var ColoringIndex    : shortString;
 
     begin
       pageTitle := getPageTitle;
-      //2026-11: FProgress - one step per timetable (and per room of Barcody.docx)
+      //2026-11: FProgress - one step per timetable (and per room of KodyQR.docx)
       progressDone  := 0;
       progressTotal := 0;
       for t := 0 to GList.Count - 1 do if Groups.Checked    and GList.Checked[t] then inc(progressTotal);
@@ -2627,8 +2671,9 @@ var ColoringIndex    : shortString;
         allWeeks.Free;
         FProgress.Hide;
       end;
+      writeHtaccess(Folder.Text); //2026-11: browsers check every time whether the timetables changed
       try
-        if GenQRCodes.Checked then generateRoomQRCodes; //2026-11: Barcody.docx - QR codes for the doors of rooms
+        if GenQRCodes.Checked then generateRoomQRCodes; //2026-11: KodyQR.docx - QR codes for the doors of rooms
       finally
         FProgress.Hide;
       end;
@@ -2690,7 +2735,7 @@ begin
     WriteString ('wwwgenerator','DefaultFolder',Folder.Text);
     WriteString ('wwwgenerator','PageName',PageName.Text);
     WriteString ('wwwgenerator','TitleSuffix',TitleSuffix.Text); //2026-11: "Tytu³: Przyrostek"
-    WriteBool   ('wwwgenerator','QRCodes',GenQRCodes.Checked);    //2026-11: Barcody.docx
+    WriteBool   ('wwwgenerator','QRCodes',GenQRCodes.Checked);    //2026-11: KodyQR.docx
     WriteString ('wwwgenerator','QRDomain',QRDomain.Text);
     WriteString ('wwwgenerator','AddText',AddText.Text);
     WriteBool   ('wwwgenerator','DoNotGenerateTableOfCon',DoNotGenerateTableOfCon.Checked);
@@ -2993,7 +3038,7 @@ begin
   if QRDomain.Visible and Visible then QRDomain.SetFocus;
 end;
 
-//2026-11: "Generuj barcody dla sal do pliku Barcody.docx": Barcody.docx in the folder of the website - for every room
+//2026-11: "Generuj kody QR dla sal do pliku KodyQR.docx": KodyQR.docx in the folder of the website - for every room
 //of the website a label with its QR code (4 per A4 page, a frame, the name of the room), to be printed and put on
 //the door. The QR code holds the address of the timetable of the room on the website (QRDomain + the file name,
 //like the link in index.html, with ?CurrentWeek=Y when "Wyœwietl bie¿¹cy tydzieñ" is on) - the phone opens the plan
@@ -3032,11 +3077,11 @@ begin
   domain := Trim(QRDomain.Text);
   while (domain <> '') and (domain[Length(domain)] = '/') do Delete(domain, Length(domain), 1);
   if (domain = '') or (AnsiCompareText(domain, PLACEHOLDER) = 0) then begin
-    msg('Plik Barcody.docx nie zosta³ utworzony: wpisz adres witryny uczelni (pole obok "Generuj barcody dla sal do pliku Barcody.docx").');
+    msg('Plik KodyQR.docx nie zosta³ utworzony: wpisz adres witryny uczelni (pole obok "Generuj kody QR dla sal do pliku KodyQR.docx").');
     exit;
   end;
   if not Resources.Checked then begin
-    msg('Plik Barcody.docx nie zosta³ utworzony: zaznacz zasoby (sale), dla których tworzona jest witryna.');
+    msg('Plik KodyQR.docx nie zosta³ utworzony: zaznacz zasoby (sale), dla których tworzona jest witryna.');
     exit;
   end;
   fileExt := iif(FSettings.RPdfPrintOut.Checked, '.pdf', '.htm');
@@ -3049,10 +3094,10 @@ begin
     for t := 0 to RList.Count - 1 do
       if RList.Checked[t] then rooms.Add(RList.Items[t]);
     if rooms.Count = 0 then begin
-      msg('Plik Barcody.docx nie zosta³ utworzony: brak zaznaczonych sal.');
+      msg('Plik KodyQR.docx nie zosta³ utworzony: brak zaznaczonych sal.');
       exit;
     end;
-    setStatus('Tworzenie kodów QR dla sal (Barcody.docx)...');
+    setStatus('Tworzenie kodów QR dla sal (KodyQR.docx)...');
     try
       wd := CreateOleObject('Word.Application');
       try
@@ -3110,7 +3155,7 @@ begin
           cell.Range.Paragraphs.Item(p).Range.Font.Size  := 7;
           cell.Range.Paragraphs.Item(p).Range.Font.Color := 8421504;
         end;
-        fileName := Folder.Text + '\Barcody.docx';
+        fileName := Folder.Text + '\KodyQR.docx';
         if FileExists(fileName) then DeleteFile(fileName);
         doc.SaveAs(fileName, 16);   // wdFormatDocumentDefault (docx)
         doc.Close(0);
@@ -3119,7 +3164,7 @@ begin
         wd := Unassigned;
       end;
     except
-      on E : Exception do msg('Nie uda³o siê utworzyæ pliku Barcody.docx (potrzebny jest program Microsoft Word): ' + E.Message);
+      on E : Exception do msg('Nie uda³o siê utworzyæ pliku KodyQR.docx (potrzebny jest program Microsoft Word): ' + E.Message);
     end;
     for t := 0 to bmps.Count - 1 do DeleteFile(bmps[t]);
   finally
@@ -3128,7 +3173,7 @@ begin
   end;
 end;
 
-//2026-11: FProgress while the website is created: the next timetable (or room of Barcody.docx) is ready
+//2026-11: FProgress while the website is created: the next timetable (or room of KodyQR.docx) is ready
 procedure TFWWWGenerator.progressStep;
 begin
   inc(progressDone);

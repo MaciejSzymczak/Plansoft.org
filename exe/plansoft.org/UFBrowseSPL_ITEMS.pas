@@ -111,6 +111,8 @@ var
   FBrowseSPL_ITEMS: TFBrowseSPL_ITEMS;
 
 procedure SPL_ITEMSShowModalAsBrowser;
+//2026-11: one study plan item (Action: AEdit ...), e.g. a double click on the list "Plan studiów" in the main window
+function  SPL_ITEMSShowModalAsSingleRecord(Action : Integer; var ID : ShortString) : TModalResult;
 //selection of study plan items (ids "1,2,3"), filters preset: period (a period of items overlapping aPerId), lecturer, group
 function  SPL_ITEMSShowModalAsMultiSelect(var IDs : String; aPerId, aLecId, aGroId : string) : TModalResult;
 //items (ids "1,2,3", in this order) to an Excel file in the format of "Pobierz dane z programu Excel | Plan studiów"
@@ -119,12 +121,17 @@ procedure SPL_ITEMSExportToExcel(IDs : string);
 //aViewLecId / aViewRomId - lecturer / room of the main window (default lecturer of an item without lecturer).
 //Result: number of added classes.
 function  SPL_ITEMSSchedule(aItemId, aViewLecId, aViewRomId : string) : integer;
+//2026-11: "Rozplanuj" for the items one after another (in the given order), the settings of the previous item kept
+function  SPL_ITEMSScheduleSeq(aItemIds : TStrings; aViewLecId, aViewRomId : string) : integer;
+//2026-11: "Rozplanuj" of the items together, in parallel (e.g. laboratories of the subgroups): the window of the first item,
+//the others at the same time - their groups and lecturers free, each in another room
+function  SPL_ITEMSScheduleTogether(aItemIds : TStrings; aViewLecId, aViewRomId : string) : integer;
 
 implementation
 
 {$R *.dfm}
 
-uses DM, UUtilityParent, UCommon, AutoCreate, UFProgramSettings, UFMain, ComObj, UUtilities, DateUtils;
+uses DM, UUtilityParent, UCommon, AutoCreate, UFProgramSettings, UFMain, ComObj, UUtilities, DateUtils, UProgress;
 
 type
   // "Utworz plan na podstawie zajec": okres i grupa - skad i dokad, kopiowanie wykladowcow (form created in code)
@@ -236,6 +243,12 @@ procedure SPL_ITEMSShowModalAsBrowser;
 begin
   if not Assigned(FBrowseSPL_ITEMS) then FBrowseSPL_ITEMS := TFBrowseSPL_ITEMS.Create(Application);
   FBrowseSPL_ITEMS.ShowModalAsBrowser('');
+end;
+
+function SPL_ITEMSShowModalAsSingleRecord(Action : Integer; var ID : ShortString) : TModalResult;
+begin
+  if not Assigned(FBrowseSPL_ITEMS) then FBrowseSPL_ITEMS := TFBrowseSPL_ITEMS.Create(Application);
+  result := FBrowseSPL_ITEMS.ShowModalAsSingleRecord(Action, ID);
 end;
 
 function SPL_ITEMSShowModalAsMultiSelect(var IDs : String; aPerId, aLecId, aGroId : string) : TModalResult;
@@ -562,127 +575,488 @@ begin
 end;
 
 // ------------------------------------------------------------------------------------------------ "Rozplanuj"
+//2026-11: lecturer optional ("Bez wyk³adowcy", or lecturers who taught the subject / with the subject in the keywords),
+//rooms likewise, days of the week (the days hidden in the period - unchecked, disabled), position in the day and in the
+//semester, lectures before the class (not a lecture), max hours per day / per week. The terms: spl_pkg.propose.
 type
   TSplScheduleDlg = class(TForm)
   public
     ItemId, GroId, SubId, ForId, LecId, RomId : string;
     ItemHasLec : boolean;
-    LInfo, LStatus : TLabel;
-    LecEdit, RomEdit : TEdit;
-    Mode : TRadioGroup;
-    WeekDay, HFrom, HTo, Block : TComboBox;
+    LInfo, LStatus, LLecSrc, LRomSrc, LPct, LPct2 : TLabel;
+    LecEdit, RomEdit, MaxDay, MaxWeek, Pct, GroMaxDay, LecMaxDay, MinGap : TEdit;
+    BNoLec : TButton;
+    LecSrc, RomSrc, DayPos, Spread : TComboBox;
+    Days : array[1..7] of TCheckBox;
+    CapCheck : TCheckBox;   // capacity of rooms (spl_pkg.propose pCheckCap)
+    LecWeek : TCheckBox;    // after the first lecture of the week (pLecWeek)
+    MaxGap : TEdit;         // max days from the nearest meeting (pMaxGapDays)
+    BreakCheck : TCheckBox; // lunch break of the group (pBreakFrom, pBreakTo)
+    BreakFrom, BreakTo : TComboBox;
+    PlanPer : TComboBox;    // the weeks of this period (pPlanPerId), Objects - id
+    HFrom, HTo, Block : TComboBox;
     List : TListView;
-    BAdd : TButton;
+    BAdd, BClose, BSkip : TButton;
     Added : integer;
+    GroName : string;          // the group of the item (column "Grupa")
+    Together : string;         // items planned in parallel (spl_pkg.propose pTogether), comma separated
+    ExtraInfo : TStringList;   // the items in parallel: 'id=sub;for;gro;group name'
+    LastRes : string;          // the last result of spl_pkg.propose ("Porównaj warianty")
+    LecDay : TComboBox;        // the day of a lecture (pLecDay)
+    LLecDay : TLabel;
+    FreeDay : TCheckBox;       // a day without classes of the group in the week (pFreeDay)
+    SameHour, LecSame, OneBuilding, RomBalance : TCheckBox;   // pSameHour, pLecSame, pOneBuilding, pRomBalance
+    AdjItem, AdjMode : TComboBox;   // pAdjItem (Objects - id, 0 - none), pAdjMode
+    GroSpan : TEdit;           // pGroSpan
+    Desc1, Desc2 : TEdit;      // CLASSES.DESC1 (info for the planners), DESC2 (info for the students) of the added classes
+    Names : TStringList;   // 'L<id>' / 'R<id>' = name (the list of terms)
     constructor CreateDlg(AOwner : TComponent);
+    destructor Destroy; override;
     procedure LecClick(Sender : TObject);
+    procedure NoLecClick(Sender : TObject);
     procedure RomClick(Sender : TObject);
     procedure RomClearClick(Sender : TObject);
+    procedure ParamChange(Sender : TObject);
     procedure ProposeClick(Sender : TObject);
+    procedure VariantsClick(Sender : TObject);
     procedure AddClick(Sender : TObject);
-    function  selectLecturer : boolean;
+    procedure ClearList;
+    procedure UpdateSources;
+    function  resName(kind : char; id : string) : string;
+    procedure SaveSettings(sl : TStrings);
+    procedure ApplySettings(sl : TStrings);
   end;
 
+// "Roz³o¿enie w semestrze": spl_pkg.propose pMode and pSemPos
+const spreadModes : array[0..5] of string = ('EVEN', 'EVEN', 'EVEN', 'FIRST', 'FIRST', 'BEST');
+      spreadPos   : array[0..5] of string = ('ANY', 'START', 'END', 'START', 'END', 'ANY');
+
+//the window: "Kto i gdzie" (lecturer, room), "Kiedy" (days, hours, spread over the semester, position in the day),
+//"Ograniczenia" (max hours, lectures before), the terms
 constructor TSplScheduleDlg.CreateDlg(AOwner : TComponent);
-  function lbl(x, y : integer; txt : string) : TLabel;
+  function group(y, h : integer; txt : string) : TGroupBox;
+  begin
+    result := TGroupBox.Create(self);
+    result.Parent := self; result.SetBounds(12, y, 656, h); result.Caption := txt;
+    result.Anchors := [akLeft, akTop, akRight];
+  end;
+  function lbl(p : TWinControl; x, y : integer; txt : string) : TLabel;
   begin
     result := TLabel.Create(self);
-    result.Parent := self; result.Left := x; result.Top := y; result.Caption := txt;
+    result.Parent := p; result.Left := x; result.Top := y; result.Caption := txt;
   end;
-  function combo(x, y, w : integer) : TComboBox;
+  function combo(p : TWinControl; x, y, w : integer) : TComboBox;
   begin
     result := TComboBox.Create(self);
-    result.Parent := self; result.Style := csDropDownList; result.SetBounds(x, y, w, 21); result.DropDownCount := 16;
+    result.Parent := p; result.Style := csDropDownList; result.SetBounds(x, y, w, 21); result.DropDownCount := 16;
+    result.OnChange := ParamChange;
+  end;
+  function edit(p : TWinControl; x, y, w : integer) : TEdit;
+  begin
+    result := TEdit.Create(self);
+    result.Parent := p; result.SetBounds(x, y, w, 21); result.OnChange := ParamChange;
   end;
 var b : TButton;
+    g : TGroupBox;
     t : integer;
-const days : array[0..7] of string = ('Dowolny dzieñ', 'Poniedzia³ek', 'Wtorek', 'Œroda', 'Czwartek', 'Pi¹tek', 'Sobota', 'Niedziela');
+const dayNames : array[1..7] of string = ('pon.', 'wt.', 'œr.', 'czw.', 'pt.', 'sob.', 'niedz.');
+      dayHints : array[1..7] of string = ('Poniedzia³ek', 'Wtorek', 'Œroda', 'Czwartek', 'Pi¹tek', 'Sobota', 'Niedziela');
 begin
   inherited CreateNew(AOwner);
+  Names := TStringList.Create;
+  ExtraInfo := TStringList.Create;
   Caption      := 'Rozplanuj';
   BorderStyle  := bsSizeable;
   Position     := poScreenCenter;
-  ClientWidth  := 640;
-  ClientHeight := 600;
+  ClientWidth  := 1000;
+  ClientHeight := 808;
   Font.Name    := 'Tahoma';
-  Constraints.MinWidth  := 560;
-  Constraints.MinHeight := 420;
+  ShowHint     := true;
+  Constraints.MinWidth  := 960;
+  Constraints.MinHeight := 688;
 
-  LInfo := lbl(12, 10, '');
+  LInfo := lbl(self, 12, 8, '');
   LInfo.Font.Style := [fsBold];
-  LInfo.AutoSize := false; LInfo.Width := 616; LInfo.Height := 32; LInfo.WordWrap := true;
+  LInfo.AutoSize := false; LInfo.Width := 976; LInfo.Height := 30; LInfo.WordWrap := true;
   LInfo.Anchors := [akLeft, akTop, akRight];
 
-  lbl(12, 50, 'Wyk³adowca');
+  // ---- who and where
+  g := group(40, 150, 'Kto i gdzie');
+  lbl(g, 10, 22, 'Wyk³adowca');
   LecEdit := TEdit.Create(self);
-  with LecEdit do begin Parent := self; SetBounds(150, 46, 330, 21); ReadOnly := true; Cursor := crHandPoint; Hint := 'Kliknij, aby wybraæ z listy'; ShowHint := true; OnClick := LecClick; end;
-  lbl(12, 78, 'Sala (opcjonalnie)');
+  with LecEdit do begin Parent := g; SetBounds(138, 18, 380, 21); ReadOnly := true; Cursor := crHandPoint; Hint := 'Kliknij, aby wybraæ z listy'; OnClick := LecClick; end;
+  BNoLec := TButton.Create(self);
+  with BNoLec do begin Parent := g; SetBounds(524, 18, 120, 21); Caption := 'Bez wyk³adowcy'; Hint := 'Zajêcia bez wyk³adowcy albo wyk³adowca dobrany automatycznie'; OnClick := NoLecClick; end;
+  LLecSrc := lbl(g, 10, 47, 'Dobierz wyk³adowcê');
+  LecSrc := combo(g, 138, 43, 506);
+  LecSrc.Items.Add('Nie - zajêcia bez wyk³adowcy');
+  LecSrc.Items.Add('Tak - spoœród wyk³adowców, którzy prowadzili ten przedmiot');
+  LecSrc.Items.Add('Tak - spoœród wyk³adowców, którzy mog¹ prowadziæ ten przedmiot (s³owa kluczowe)');
+  LecSrc.ItemIndex := 0;
+  LecSrc.Hint := 'Wszystkie terminy z jednym wyk³adowc¹ - pierwszym, który ma wolne terminy na wszystkie godziny';
+  lbl(g, 10, 76, 'Sala');
   RomEdit := TEdit.Create(self);
-  with RomEdit do begin Parent := self; SetBounds(150, 74, 330, 21); ReadOnly := true; Cursor := crHandPoint; Hint := 'Kliknij, aby wybraæ z listy'; ShowHint := true; OnClick := RomClick; end;
+  with RomEdit do begin Parent := g; SetBounds(138, 72, 380, 21); ReadOnly := true; Cursor := crHandPoint; Hint := 'Kliknij, aby wybraæ z listy'; OnClick := RomClick; end;
   b := TButton.Create(self);
-  with b do begin Parent := self; SetBounds(484, 74, 60, 21); Caption := 'Bez sali'; OnClick := RomClearClick; end;
-
-  Mode := TRadioGroup.Create(self);
-  with Mode do begin
-    Parent := self; SetBounds(12, 102, 616, 58); Caption := 'Sposób';
-    Items.Add('Pierwsze wolne terminy (jak najwczeœniej)');
-    Items.Add('Równomiernie: ten sam dzieñ i godzina co tydzieñ (gdy za ma³o - tak¿e kolejne dni tygodnia)');
-    ItemIndex := 1;
-    Anchors := [akLeft, akTop, akRight];
+  with b do begin Parent := g; SetBounds(524, 72, 120, 21); Caption := 'Bez sali'; Hint := 'Zajêcia bez sali albo sala dobrana automatycznie'; OnClick := RomClearClick; end;
+  LRomSrc := lbl(g, 10, 101, 'Dobierz salê');
+  RomSrc := combo(g, 138, 97, 506);
+  RomSrc.Items.Add('Nie - zajêcia bez sali');
+  RomSrc.Items.Add('Tak - spoœród sal, w których odbywa³ siê ten przedmiot');
+  RomSrc.Items.Add('Tak - spoœród sal, które maj¹ ten przedmiot w s³owach kluczowych');
+  RomSrc.Items.Add('Tak - spoœród sal, które maj¹ formê zajêæ w s³owach kluczowych (np. Laboratorium)');
+  RomSrc.Items.Add('Tak - spoœród sal, w których grupa ma najwiêcej zajêæ w okresie');
+  RomSrc.ItemIndex := 1;
+  RomSrc.Hint := 'Dla ka¿dego terminu pierwsza wolna sala z listy';
+  CapCheck := TCheckBox.Create(self);
+  with CapCheck do begin
+    Parent := g; SetBounds(138, 124, 506, 17); Checked := true; OnClick := ParamChange;
+    Caption := 'Sprawdzaj pojemnoœæ sal (liczba miejsc sali co najmniej taka jak liczba osób w grupie)';
+    Hint := 'Sale za ma³e dla grupy s¹ pomijane; z pasuj¹cych najpierw najmniejsza. Sala bez liczby miejsc - bez ograniczenia';
   end;
 
-  lbl(12, 172, 'Dzieñ tygodnia');
-  WeekDay := combo(150, 168, 130);
-  for t := 0 to 7 do WeekDay.Items.Add(days[t]);
-  WeekDay.ItemIndex := 0;
-  lbl(300, 172, 'Bloków pod rz¹d');
-  Block := combo(410, 168, 60);
+  // ---- when
+  g := group(196, 160, 'Kiedy');
+  lbl(g, 10, 22, 'Dni tygodnia');
+  for t := 1 to 7 do begin
+    Days[t] := TCheckBox.Create(self);
+    with Days[t] do begin Parent := g; SetBounds(138 + (t - 1) * 62, 21, 60, 17); Caption := dayNames[t]; Hint := dayHints[t]; Checked := true; OnClick := ParamChange; end;
+  end;
+  lbl(g, 10, 50, 'Godziny od');
+  HFrom := combo(g, 138, 50 - 4, 150);
+  lbl(g, 296, 50, 'do');
+  HTo := combo(g, 316, 50 - 4, 150);
+  lbl(g, 482, 50, 'Godzin pod rz¹d');
+  Block := combo(g, 584, 50 - 4, 60);
   for t := 1 to 4 do Block.Items.Add(intToStr(t));
-  Block.ItemIndex := 0;
-  lbl(12, 200, 'Godziny od');
-  HFrom := combo(150, 196, 130);
-  lbl(300, 200, 'do');
-  HTo := combo(410, 196, 130);
+  Block.ItemIndex := 1;
+  Block.Hint := 'Liczba wierszy siatki jednego spotkania (zwykle 2 godziny lekcyjne)';
+  lbl(g, 10, 78, 'Roz³o¿enie w semestrze');
+  Spread := combo(g, 138, 78 - 4, 506);
+  Spread.Items.Add('Równomiernie - ten sam dzieñ i godzina co tydzieñ, w ca³ym semestrze');
+  Spread.Items.Add('Od pocz¹tku semestru - ten sam dzieñ i godzina co tydzieñ');
+  Spread.Items.Add('Na koñcu semestru - ten sam dzieñ i godzina co tydzieñ');
+  Spread.Items.Add('Jak najwczeœniej - pierwsze wolne terminy');
+  Spread.Items.Add('Jak najpóŸniej - ostatnie wolne terminy');
+  Spread.Items.Add('Najlepsze terminy w ca³ym semestrze - najmniej okienek, preferowane godziny');
+  Spread.ItemIndex := 5;   // 2026-11: the best terms by default - the fewest gaps and single classes in a day (tests)
+  Spread.Hint := 'Ten sam dzieñ i godzina: gdy jeden dzieñ tygodnia nie wystarcza, tak¿e kolejne dni tygodnia';
+  lbl(g, 10, 106, 'Po³o¿enie w dniu');
+  DayPos := combo(g, 138, 106 - 4, 506);
+  DayPos.Items.Add('W dowolnym miejscu');
+  DayPos.Items.Add('Zawsze na pocz¹tku - pierwsze zajêcia grupy w tym dniu');
+  DayPos.Items.Add('Zawsze na koñcu - ostatnie zajêcia grupy w tym dniu');
+  DayPos.ItemIndex := 0;
+  lbl(g, 10, 134, 'Tygodnie z okresu');
+  PlanPer := combo(g, 138, 130, 506);
+  PlanPer.Hint := 'Planowanie tylko w tygodniach widocznych w wybranym okresie (np. 2025Z_parzyste - tygodnie ukryte w nim s¹ pomijane), '+
+                  'tak¿e jego dni tygodnia i dni wolne. Daty - wspólne z okresem pozycji';
+
+  // ---- limits
+  g := group(362, 188, 'Ograniczenia (puste pole - bez ograniczenia)');
+  lbl(g, 10, 22, 'Maks. godzin pozycji dziennie');
+  MaxDay := edit(g, 176, 18, 40);
+  MaxDay.Hint := 'Liczone razem z zajêciami tej pozycji, które ju¿ s¹ w rozk³adzie';
+  lbl(g, 232, 22, 'tygodniowo');
+  MaxWeek := edit(g, 300, 18, 40);
+  MaxWeek.Hint := MaxDay.Hint;
+  lbl(g, 10, 50, 'Maks. godzin grupy dziennie');
+  GroMaxDay := edit(g, 176, 46, 40);
+  GroMaxDay.Hint := 'Wszystkie zajêcia grupy w danym dniu (wszystkie przedmioty) razem z proponowanym spotkaniem';
+  lbl(g, 232, 50, 'wyk³adowcy dziennie');
+  LecMaxDay := edit(g, 350, 46, 40);
+  LecMaxDay.Hint := 'Wszystkie zajêcia wyk³adowcy w danym dniu (wszystkie przedmioty) razem z proponowanym spotkaniem';
+  lbl(g, 10, 78, 'Odstêp miêdzy spotkaniami: min.');
+  MinGap := edit(g, 176, 74, 40);
+  MinGap.Hint := 'Np. 2 - nie w kolejnych dniach. Liczone tak¿e do zajêæ tej pozycji, które ju¿ s¹ w rozk³adzie. Puste - inny dzieñ';
+  lbl(g, 232, 78, 'maks.');
+  MaxGap := edit(g, 270, 74, 40);
+  MaxGap.Hint := 'Np. 14 - najwy¿ej 14 dni od najbli¿szego spotkania tej pozycji (¿eby przedmiot nie mia³ d³ugich przerw)';
+  lbl(g, 316, 78, 'dni');
+  LPct := lbl(g, 10, 106, 'Wyk³ady przed zajêciami');
+  Pct := edit(g, 176, 102, 40);
+  Pct.Hint := 'Zajêcia mog¹ siê odbyæ dopiero, gdy wczeœniej odby³o siê tyle procent godzin wyk³adów tego przedmiotu dla grupy';
+  LPct2 := lbl(g, 222, 106, '% godzin wyk³adów');
+  LecWeek := TCheckBox.Create(self);
+  with LecWeek do begin
+    Parent := g; SetBounds(330, 105, 314, 17); Checked := false; OnClick := ParamChange;
+    Caption := 'W tygodniu z wyk³adem - dopiero po wyk³adzie';
+    Hint := 'W tygodniu, w którym jest wyk³ad tego przedmiotu dla grupy, zajêcia mog¹ siê odbyæ dopiero po pierwszym wyk³adzie tego tygodnia';
+  end;
+  BreakCheck := TCheckBox.Create(self);
+  with BreakCheck do begin
+    Parent := g; SetBounds(10, 133, 260, 17); Checked := false; OnClick := ParamChange;
+    Caption := 'Przerwa obiadowa grupy - wolna godzina od';
+    Hint := 'W ka¿dym dniu grupa musi mieæ co najmniej jedn¹ woln¹ godzinê w tym przedziale (wiersze ukryte w okresie siê nie licz¹)';
+  end;
+  BreakFrom := combo(g, 272, 130, 160);
+  lbl(g, 440, 134, 'do');
+  BreakTo := combo(g, 462, 130, 182);
+  LLecDay := lbl(g, 10, 162, 'Dzieñ wyk³adu');
+  LecDay := combo(g, 176, 158, 180);
+  LecDay.Items.Add('Bez znaczenia');
+  LecDay.Items.Add('Tylko w dniu wyk³adu');
+  LecDay.Items.Add('Nie w dniu wyk³adu');
+  LecDay.ItemIndex := 0;
+  LecDay.Hint := 'Dzieñ, w którym jest wyk³ad tego przedmiotu dla grupy (przedmiot bez wyk³adów - bez warunku)';
+  FreeDay := TCheckBox.Create(self);
+  with FreeDay do begin
+    Parent := g; SetBounds(372, 161, 272, 17); Checked := false; OnClick := ParamChange;
+    Caption := 'Grupa ma co najmniej 1 dzieñ wolny w tygodniu';
+    Hint := 'Nie zajmuj grupie ostatniego dnia bez zajêæ w tygodniu (dni widoczne w okresie)';
+  end;
+
+  // ---- more (the right column)
+  g := TGroupBox.Create(self);
+  g.Parent := self; g.SetBounds(680, 40, 308, 510); g.Caption := 'Dodatkowe';
+  SameHour := TCheckBox.Create(self);
+  with SameHour do begin
+    Parent := g; SetBounds(10, 22, 290, 17); OnClick := ParamChange;
+    Caption := 'Ta sama godzina we wszystkie dni tygodnia';
+    Hint := 'Gdy jeden dzieñ tygodnia nie wystarcza (np. poniedzia³ki i czwartki) - w kolejne dni ta sama godzina';
+  end;
+  LecSame := TCheckBox.Create(self);
+  with LecSame do begin
+    Parent := g; SetBounds(10, 46, 290, 30); Checked := true; OnClick := ParamChange; WordWrap := true;
+    Caption := 'Dobieraj¹c wyk³adowcê - najpierw prowadz¹cy ten przedmiot w innych grupach';
+    Hint := 'Wyk³adowca, który prowadzi ten przedmiot (tê formê zajêæ) w tym okresie w innych grupach, jest wybierany w pierwszej kolejnoœci';
+  end;
+  lbl(g, 10, 88, 'Obok zajêæ pozycji');
+  AdjItem := combo(g, 10, 104, 290);
+  AdjItem.Items.AddObject('(nie)', TObject(0));
+  AdjItem.ItemIndex := 0;
+  AdjItem.Hint := 'Zajêcia bezpoœrednio po / przed zajêciami innej pozycji planu tej grupy lub tego przedmiotu (np. æwiczenia zaraz po wyk³adzie), najpierw w tej samej sali';
+  AdjMode := combo(g, 10, 130, 290);
+  AdjMode.Items.Add('Bezpoœrednio po');
+  AdjMode.Items.Add('Bezpoœrednio przed');
+  AdjMode.Items.Add('Bezpoœrednio przed albo po');
+  AdjMode.ItemIndex := 0;
+  lbl(g, 10, 166, 'Maks. rozpiêtoœæ dnia grupy');
+  GroSpan := edit(g, 170, 162, 40);
+  GroSpan.Hint := 'Od pocz¹tku pierwszych do koñca ostatnich zajêæ grupy w dniu (razem z proponowanym spotkaniem), w godzinach. Puste - bez ograniczenia';
+  lbl(g, 216, 166, 'godz.');
+  OneBuilding := TCheckBox.Create(self);
+  with OneBuilding do begin
+    Parent := g; SetBounds(10, 192, 290, 30); OnClick := ParamChange; WordWrap := true;
+    Caption := 'Bez zmiany budynku bezpoœrednio przed i po zajêciach';
+    Hint := 'Zajêcia grupy i wyk³adowcy bezpoœrednio przed i po - w tym samym budynku (pole Lokalizacja sali: tekst w nawiasie, np. "(Budynek A)", albo wspó³rzêdne)';
+  end;
+  RomBalance := TCheckBox.Create(self);
+  with RomBalance do begin
+    Parent := g; SetBounds(10, 228, 290, 17); OnClick := ParamChange;
+    Caption := 'Równomiernie obci¹¿aj sale';
+    Hint := 'Dobieraj¹c salê - najpierw najmniej zajête w okresie (po pojemnoœci)';
+  end;
+  // descriptions of the added classes (the names from the settings of the program, like the window of a class)
+  lbl(g, 10, 266, NVL(FProgramSettings.getClassDescPlural(1), 'Info dla planistów'));
+  Desc1 := edit(g, 10, 282, 290);
+  Desc1.OnChange := nil;   // the terms do not depend on it
+  Desc1.MaxLength := 200;
+  Desc1.Hint := 'Wpisywane do wszystkich dodawanych zajêæ';
+  lbl(g, 10, 312, NVL(FProgramSettings.getClassDescPlural(2), 'Info dla studentów'));
+  Desc2 := edit(g, 10, 328, 290);
+  Desc2.OnChange := nil;
+  Desc2.MaxLength := 200;
+  Desc2.Hint := Desc1.Hint;
 
   b := TButton.Create(self);
-  with b do begin Parent := self; SetBounds(12, 228, 160, 25); Caption := 'Zaproponuj terminy'; Default := true; OnClick := ProposeClick; end;
+  with b do begin Parent := self; SetBounds(12, 560, 160, 25); Caption := 'Zaproponuj terminy'; Default := true; OnClick := ProposeClick; end;
+  b := TButton.Create(self);
+  with b do begin
+    Parent := self; SetBounds(12, 588, 160, 25); Caption := 'Porównaj warianty...'; OnClick := VariantsClick;
+    Hint := 'Zaproponuj terminy kilkoma sposobami roz³o¿enia i wybierz najlepszy (koszt: okienka, nowe dni, preferencje)';
+  end;
 
-  LStatus := lbl(184, 233, '');
-  LStatus.AutoSize := false; LStatus.Width := 444; LStatus.Anchors := [akLeft, akTop, akRight];
+  LStatus := lbl(self, 184, 558, '');
+  LStatus.AutoSize := false; LStatus.Width := 804; LStatus.Height := 56; LStatus.WordWrap := true; LStatus.Anchors := [akLeft, akTop, akRight];
 
   List := TListView.Create(self);
   with List do begin
-    Parent := self; SetBounds(12, 262, 616, 290);
+    Parent := self; SetBounds(12, 620, 976, 140);
     Anchors := [akLeft, akTop, akRight, akBottom];
     ViewStyle := vsReport; RowSelect := true; ReadOnly := true; Checkboxes := true; HideSelection := false;
-    with Columns.Add do begin Caption := 'Data';      Width := 90;  end;
-    with Columns.Add do begin Caption := 'Dzieñ';     Width := 95;  end;
-    with Columns.Add do begin Caption := 'Godzina';   Width := 170; end;
-    with Columns.Add do begin Caption := 'Godzin';    Width := 60;  Alignment := taRightJustify; end;
-    with Columns.Add do begin Caption := 'Spotkanie'; Width := 70;  Alignment := taRightJustify; end;
+    with Columns.Add do begin Caption := 'Data';       Width := 76;  end;
+    with Columns.Add do begin Caption := 'Dzieñ';      Width := 74;  end;
+    with Columns.Add do begin Caption := 'Godzina';    Width := 150; end;
+    with Columns.Add do begin Caption := 'Godzin';     Width := 44;  Alignment := taRightJustify; end;
+    with Columns.Add do begin Caption := 'Spotkanie';  Width := 56;  Alignment := taRightJustify; end;
+    with Columns.Add do begin Caption := 'Wyk³adowca'; Width := 200; end;
+    with Columns.Add do begin Caption := 'Sala';       Width := 150; end;
+    with Columns.Add do begin Caption := 'Grupa';      Width := 120; end;
   end;
 
   BAdd := TButton.Create(self);
-  with BAdd do begin Parent := self; SetBounds(352, 564, 180, 25); Caption := 'Dodaj zaznaczone zajêcia'; Enabled := false; OnClick := AddClick; Anchors := [akRight, akBottom]; end;
-  b := TButton.Create(self);
-  with b do begin Parent := self; SetBounds(540, 564, 88, 25); Caption := 'Zamknij'; Cancel := true; ModalResult := mrCancel; Anchors := [akRight, akBottom]; end;
+  with BAdd do begin Parent := self; SetBounds(712, 772, 180, 25); Caption := 'Dodaj zaznaczone zajêcia'; Enabled := false; OnClick := AddClick; Anchors := [akRight, akBottom]; end;
+  BClose := TButton.Create(self);
+  with BClose do begin Parent := self; SetBounds(900, 772, 88, 25); Caption := 'Zamknij'; Cancel := true; ModalResult := mrCancel; Anchors := [akRight, akBottom]; end;
+  // "Rozplanuj" of the checked items one after another: the next item without adding the terms of this one
+  BSkip := TButton.Create(self);
+  with BSkip do begin Parent := self; SetBounds(616, 772, 88, 25); Caption := 'Pomiñ'; Hint := 'PrzejdŸ do nastêpnej pozycji bez dodawania zajêæ'; ModalResult := mrIgnore; Visible := false; Anchors := [akRight, akBottom]; end;
 end;
 
-function TSplScheduleDlg.selectLecturer : boolean;
-var KeyValue : ShortString;
-begin
-  KeyValue := LecId;
-  result := LECTURERSShowModalAsSelect(KeyValue, '', '0=0', '') = mrOK;
-  if result then begin
-    LecId := KeyValue;
-    LecEdit.Text := FBrowseSPL_ITEMS.resourceName(1, LecId);
+// the settings of the window for the next item ("Rozplanuj" of the checked items)
+procedure TSplScheduleDlg.SaveSettings(sl : TStrings);
+var t : integer;
+    d : string;
+  function hourNo(c : TComboBox) : string;
+  begin
+    if c.ItemIndex < 0 then result := '' else result := intToStr(integer(c.Items.Objects[c.ItemIndex]));
   end;
+begin
+  sl.Clear;
+  d := '';
+  for t := 1 to 7 do d := d + iif(not Days[t].Enabled, '?', iif(Days[t].Checked, '+', '-'));   // ? - hidden in the period
+  sl.Values['Spread']  := intToStr(Spread.ItemIndex);
+  sl.Values['Days']    := d;
+  sl.Values['HFrom']   := hourNo(HFrom);
+  sl.Values['HTo']     := hourNo(HTo);
+  sl.Values['Block']   := intToStr(Block.ItemIndex);
+  sl.Values['MaxDay']  := MaxDay.Text;
+  sl.Values['MaxWeek'] := MaxWeek.Text;
+  sl.Values['Pct']     := Pct.Text;
+  sl.Values['GroMaxDay'] := GroMaxDay.Text;
+  sl.Values['LecMaxDay'] := LecMaxDay.Text;
+  sl.Values['MinGap']    := MinGap.Text;
+  sl.Values['LecWeek']   := iif(LecWeek.Checked, 'Y', 'N');
+  sl.Values['MaxGap']    := MaxGap.Text;
+  sl.Values['LecDay']    := intToStr(LecDay.ItemIndex);
+  sl.Values['FreeDay']   := iif(FreeDay.Checked, 'Y', 'N');
+  sl.Values['SameHour']  := iif(SameHour.Checked, 'Y', 'N');
+  sl.Values['LecSame']   := iif(LecSame.Checked, 'Y', 'N');
+  sl.Values['OneBuilding'] := iif(OneBuilding.Checked, 'Y', 'N');
+  sl.Values['RomBalance']  := iif(RomBalance.Checked, 'Y', 'N');
+  sl.Values['GroSpan']   := GroSpan.Text;
+  sl.Values['AdjMode']   := intToStr(AdjMode.ItemIndex);
+  sl.Values['Break']     := iif(BreakCheck.Checked, 'Y', 'N');
+  sl.Values['BreakFrom'] := hourNo(BreakFrom);
+  sl.Values['BreakTo']   := hourNo(BreakTo);
+  if PlanPer.ItemIndex >= 0 then sl.Values['PlanPer'] := PlanPer.Items[PlanPer.ItemIndex];   // by the name (other items - other periods)
+  sl.Values['DayPos']  := intToStr(DayPos.ItemIndex);
+  sl.Values['LecSrc']  := intToStr(LecSrc.ItemIndex);
+  sl.Values['RomSrc']  := intToStr(RomSrc.ItemIndex);
+  sl.Values['Cap']     := iif(CapCheck.Checked, 'Y', 'N');
+  sl.Values['RomId']   := 'R' + RomId;
+  if not ItemHasLec then sl.Values['LecId'] := 'L' + LecId;   // the lecturer chosen for an item without lecturer
+end;
+
+procedure TSplScheduleDlg.ApplySettings(sl : TStrings);
+var t : integer;
+    d : string;
+  procedure setHour(c : TComboBox; no : string);
+  var k : integer;
+  begin
+    for k := 0 to c.Items.Count - 1 do
+      if intToStr(integer(c.Items.Objects[k])) = no then begin c.ItemIndex := k; exit; end;
+  end;
+  procedure setIndex(c : TComboBox; v : string);
+  begin
+    if (StrToIntDef(v, -1) >= 0) and (StrToIntDef(v, -1) < c.Items.Count) then c.ItemIndex := StrToInt(v);
+  end;
+begin
+  if (sl = nil) or (sl.Count = 0) then exit;
+  d := sl.Values['Days'];
+  for t := 1 to 7 do
+    if Days[t].Enabled and (Length(d) = 7) and (d[t] <> '?') then Days[t].Checked := d[t] = '+';   // the days hidden in the period stay off
+  setHour(HFrom, sl.Values['HFrom']);
+  setHour(HTo,   sl.Values['HTo']);
+  setIndex(Spread, sl.Values['Spread']);
+  setIndex(Block,  sl.Values['Block']);
+  setIndex(DayPos, sl.Values['DayPos']);
+  setIndex(LecSrc, sl.Values['LecSrc']);
+  setIndex(RomSrc, sl.Values['RomSrc']);
+  if sl.Values['Cap'] <> '' then CapCheck.Checked := sl.Values['Cap'] = 'Y';
+  MaxDay.Text  := sl.Values['MaxDay'];
+  MaxWeek.Text := sl.Values['MaxWeek'];
+  Pct.Text     := sl.Values['Pct'];
+  GroMaxDay.Text := sl.Values['GroMaxDay'];
+  LecMaxDay.Text := sl.Values['LecMaxDay'];
+  MinGap.Text    := sl.Values['MinGap'];
+  if sl.Values['LecWeek'] <> '' then LecWeek.Checked := sl.Values['LecWeek'] = 'Y';
+  MaxGap.Text := sl.Values['MaxGap'];
+  setIndex(LecDay, sl.Values['LecDay']);
+  if sl.Values['FreeDay'] <> '' then FreeDay.Checked := sl.Values['FreeDay'] = 'Y';
+  if sl.Values['SameHour'] <> '' then SameHour.Checked := sl.Values['SameHour'] = 'Y';
+  if sl.Values['LecSame'] <> '' then LecSame.Checked := sl.Values['LecSame'] = 'Y';
+  if sl.Values['OneBuilding'] <> '' then OneBuilding.Checked := sl.Values['OneBuilding'] = 'Y';
+  if sl.Values['RomBalance'] <> '' then RomBalance.Checked := sl.Values['RomBalance'] = 'Y';
+  GroSpan.Text := sl.Values['GroSpan'];
+  setIndex(AdjMode, sl.Values['AdjMode']);   // AdjItem - other items for every item, not kept
+  if sl.Values['Break'] <> '' then BreakCheck.Checked := sl.Values['Break'] = 'Y';
+  setHour(BreakFrom, sl.Values['BreakFrom']);
+  setHour(BreakTo,   sl.Values['BreakTo']);
+  if (sl.Values['PlanPer'] <> '') and (PlanPer.Items.IndexOf(sl.Values['PlanPer']) >= 0) then
+    PlanPer.ItemIndex := PlanPer.Items.IndexOf(sl.Values['PlanPer']);
+  if sl.Values['RomId'] <> '' then begin
+    RomId := Copy(sl.Values['RomId'], 2, 50);
+    RomEdit.Text := resName('R', RomId);
+  end;
+  if (not ItemHasLec) and (sl.Values['LecId'] <> '') then begin
+    LecId := Copy(sl.Values['LecId'], 2, 50);
+    LecEdit.Text := resName('L', LecId);
+  end;
+  UpdateSources;
+  ClearList;
+end;
+
+destructor TSplScheduleDlg.Destroy;
+begin
+  Names.Free;
+  ExtraInfo.Free;
+  inherited;
+end;
+
+function TSplScheduleDlg.resName(kind : char; id : string) : string;
+begin
+  result := '';
+  if id = '' then exit;
+  if Names.IndexOfName(kind + id) >= 0 then begin result := Names.Values[kind + id]; exit; end;
+  if kind = 'L' then result := FBrowseSPL_ITEMS.resourceName(1, id)
+                else result := FBrowseSPL_ITEMS.resourceName(3, id);
+  Names.Values[kind + id] := result;
+end;
+
+procedure TSplScheduleDlg.ClearList;
+begin
+  if not Assigned(List) then exit;
+  List.Items.Clear;
+  BAdd.Enabled := false;
+  LStatus.Caption := '';
+end;
+
+// "Dobierz wyk³adowcê / salê" only when there is no lecturer / room
+procedure TSplScheduleDlg.UpdateSources;
+begin
+  LLecSrc.Visible := (not ItemHasLec) and (LecId = '');
+  LecSrc.Visible  := LLecSrc.Visible;
+  BNoLec.Visible  := not ItemHasLec;
+  LRomSrc.Visible := RomId = '';
+  RomSrc.Visible  := LRomSrc.Visible;
+end;
+
+procedure TSplScheduleDlg.ParamChange(Sender : TObject);
+begin
+  ClearList;
 end;
 
 procedure TSplScheduleDlg.LecClick(Sender : TObject);
+var KeyValue : ShortString;
 begin
   if ItemHasLec then exit;   // the lecturer of the item
-  if selectLecturer then begin List.Items.Clear; BAdd.Enabled := false; end;
+  KeyValue := LecId;
+  if LECTURERSShowModalAsSelect(KeyValue, '', '0=0', '') = mrOK then begin
+    LecId := KeyValue;
+    LecEdit.Text := resName('L', LecId);
+    UpdateSources;
+    ClearList;
+  end;
+end;
+
+procedure TSplScheduleDlg.NoLecClick(Sender : TObject);
+begin
+  LecId := '';
+  LecEdit.Text := '';
+  UpdateSources;
+  ClearList;
 end;
 
 procedure TSplScheduleDlg.RomClick(Sender : TObject);
@@ -691,8 +1065,9 @@ begin
   KeyValue := RomId;
   if ROOMSShowModalAsSelect(dmodule.pResCatId0, '', KeyValue, '0=0', '') = mrOK then begin
     RomId := KeyValue;
-    RomEdit.Text := FBrowseSPL_ITEMS.resourceName(3, RomId);
-    List.Items.Clear; BAdd.Enabled := false;
+    RomEdit.Text := resName('R', RomId);
+    UpdateSources;
+    ClearList;
   end;
 end;
 
@@ -700,16 +1075,37 @@ procedure TSplScheduleDlg.RomClearClick(Sender : TObject);
 begin
   RomId := '';
   RomEdit.Text := '';
-  List.Items.Clear; BAdd.Enabled := false;
+  UpdateSources;
+  ClearList;
 end;
 
-//spl_pkg.propose: 'OK|PART|DONE|ERR;<hours to plan>;<not covered>' + '|yyyy-mm-dd;hour;hours;meeting' ...
+// n-th field of s separated with ';' (empty fields count, unlike ExtractWord)
+function splField(s : string; n : integer) : string;
+var p : integer;
+begin
+  while n > 1 do begin
+    p := Pos(';', s);
+    if p = 0 then begin result := ''; exit; end;
+    Delete(s, 1, p);
+    dec(n);
+  end;
+  p := Pos(';', s);
+  if p = 0 then result := s else result := Copy(s, 1, p - 1);
+end;
+
+//spl_pkg.propose: 'OK|PART|DONE|ERR;<hours to plan>;<not covered>;<note>' + '|yyyy-mm-dd;hour;hours;meeting;lecturer;room' ...
 procedure TSplScheduleDlg.ProposeClick(Sender : TObject);
-const days : array[1..7] of string = ('poniedzia³ek', 'wtorek', 'œroda', 'czwartek', 'pi¹tek', 'sobota', 'niedziela');
-var res, head, e, status : string;
+const dayNames : array[1..7] of string = ('poniedzia³ek', 'wtorek', 'œroda', 'czwartek', 'pi¹tek', 'sobota', 'niedziela');
+      srcModes : array[0..2] of string = ('null', '''HIST''', '''KEYW''');
+      romModes : array[0..4] of string = ('null', '''HIST''', '''KEYW''', '''FORM''', '''GROUP''');
+      adjModes : array[0..2] of string = ('''AFTER''', '''BEFORE''', '''ANY''');
+      lecDayModes : array[0..2] of string = ('null', '''SAME''', '''OTHER''');
+      dayModes : array[0..2] of string = ('''ANY''', '''START''', '''END''');
+var res, head, e, status, sDays, sMaxDay, sMaxWeek, sPct, note, sGroMax, sLecMax, sMinGap, sMaxGap, sBreak, sGroSpan : string;
     t, n : integer;
     d : TDateTime;
     item : TListItem;
+    terms, meetNo : TStringList;   // the terms sorted by date and row; the meeting of spl_pkg.propose -> its number by date
   function hourNo(c : TComboBox) : string;
   begin
     if c.ItemIndex < 0 then result := 'null' else result := intToStr(integer(c.Items.Objects[c.ItemIndex]));
@@ -721,100 +1117,340 @@ var res, head, e, status : string;
     for k := 0 to HFrom.Items.Count - 1 do
       if integer(HFrom.Items.Objects[k]) = no then begin result := HFrom.Items[k]; exit; end;
   end;
+  // a number field: '' - null; otherwise a number > 0 in the SQL format
+  function numberParam(ed : TEdit; caption : string; var value : string) : boolean;
+  var v : extended;
+  begin
+    result := true;
+    value := 'null';
+    if (not ed.Visible) or (Trim(ed.Text) = '') then exit;
+    v := StrToFloatDef(StringReplace(StringReplace(Trim(ed.Text), '.', DecimalSeparator, []), ',', DecimalSeparator, []), -1);
+    if v <= 0 then begin
+      SError('Pole "' + caption + '": wpisz liczbê wiêksz¹ od zera albo zostaw puste');
+      ed.SetFocus;
+      result := false;
+      exit;
+    end;
+    value := StringReplace(FloatToStr(v), DecimalSeparator, '.', []);
+  end;
 begin
-  // item without lecturer: first the lecturer (default - the one of the main window), then the terms
-  if (not ItemHasLec) and (LecId = '') then
-    if not selectLecturer then exit;
-  List.Items.Clear;
-  BAdd.Enabled := false;
+  ClearList;
+  LastRes := '';
+  if not numberParam(MaxDay,  'Maks. godzin dziennie',   sMaxDay)  then exit;
+  if not numberParam(MaxWeek, 'Maks. godzin tygodniowo', sMaxWeek) then exit;
+  if not numberParam(Pct,     'Wymagane min. % wyk³adów', sPct)    then exit;
+  if not numberParam(GroMaxDay, 'Maks. godzin grupy dziennie',      sGroMax) then exit;
+  if not numberParam(LecMaxDay, 'Maks. godzin wyk³adowcy dziennie', sLecMax) then exit;
+  if not numberParam(MinGap,    'Min. odstêp miêdzy spotkaniami',   sMinGap) then exit;
+  if not numberParam(MaxGap,    'Maks. odstêp miêdzy spotkaniami',  sMaxGap) then exit;
+  if not numberParam(GroSpan,   'Maks. rozpiêtoœæ dnia grupy',      sGroSpan) then exit;
+  sBreak := 'null, null';
+  if BreakCheck.Checked then begin
+    if (BreakFrom.ItemIndex < 0) or (BreakTo.ItemIndex < BreakFrom.ItemIndex) then begin
+      SError('Przerwa obiadowa: wybierz godziny od - do');
+      exit;
+    end;
+    sBreak := hourNo(BreakFrom) + ', ' + hourNo(BreakTo);
+  end;
+  sDays := '';
+  for t := 1 to 7 do sDays := sDays + iif(Days[t].Checked and Days[t].Enabled, '+', '-');
+  if Pos('+', sDays) = 0 then begin SError('Zaznacz przynajmniej jeden dzieñ tygodnia'); exit; end;
   Screen.Cursor := crHourGlass;
+  progressBegin(50);
   try
-    res := dmodule.SingleValue('select spl_pkg.propose('+ItemId+', '''+iif(Mode.ItemIndex = 1, 'EVEN', 'FIRST')+''', '+
-             intToStr(WeekDay.ItemIndex)+', '+hourNo(HFrom)+', '+hourNo(HTo)+', '+intToStr(Block.ItemIndex + 1)+', '+
-             iif(LecId = '', 'null', LecId)+', '+iif(RomId = '', 'null', RomId)+') r from dual');
+    res := dmodule.SingleValue('select spl_pkg.propose('+ItemId+', '''+spreadModes[Spread.ItemIndex]+''', 0, '+
+             hourNo(HFrom)+', '+hourNo(HTo)+', '+intToStr(Block.ItemIndex + 1)+', '+
+             iif(LecId = '', 'null', LecId)+', '+iif(RomId = '', 'null', RomId)+', '''+sDays+''', '+
+             dayModes[DayPos.ItemIndex]+', '''+spreadPos[Spread.ItemIndex]+''', '+sPct+', '+sMaxDay+', '+sMaxWeek+', '+
+             iif(LecSrc.Visible, srcModes[LecSrc.ItemIndex], 'null')+', '+
+             iif(RomSrc.Visible, romModes[RomSrc.ItemIndex], 'null')+', '+iif(dmodule.pResCatId0 = '', 'null', dmodule.pResCatId0)+', '+
+             iif(CapCheck.Checked, '''Y''', '''N''')+', '+sGroMax+', '+sLecMax+', '+sMinGap+', '+
+             iif(PlanPer.ItemIndex > 0, intToStr(integer(PlanPer.Items.Objects[PlanPer.ItemIndex])), 'null')+', '+
+             iif(LecWeek.Visible and LecWeek.Checked, '''Y''', 'null')+', '+
+             FMain.getUserOrRoleID+', '+sBreak+', '+sMaxGap+', '+iif(Together = '', 'null', ''''+Together+'''')+', '+
+             lecDayModes[iif(LecDay.Visible, LecDay.ItemIndex, 0)]+', '+iif(FreeDay.Checked, '''Y''', 'null')+', '+
+             iif(SameHour.Checked, '''Y''', 'null')+', '+iif(LecSame.Checked, '''Y''', 'null')+', '+
+             iif(AdjItem.ItemIndex > 0, intToStr(integer(AdjItem.Items.Objects[AdjItem.ItemIndex])), 'null')+', '+
+             adjModes[AdjMode.ItemIndex]+', '+sGroSpan+', '+iif(OneBuilding.Checked, '''Y''', 'null')+', '+
+             iif(RomBalance.Checked, '''Y''', 'null')+') r from dual');
   finally
+    progressEnd;
     Screen.Cursor := crDefault;
   end;
+  LastRes := res;
   n := WordCount(res, ['|']);
   head := ExtractWord(1, res, ['|']);
-  status := ExtractWord(1, head, [';']);
+  status := splField(head, 1);
   if status = 'ERR' then begin LStatus.Caption := Copy(head, 5, 500); exit; end;
   if status = 'DONE' then begin LStatus.Caption := 'Pozycja jest ju¿ w pe³ni zaplanowana.'; exit; end;
+  note := splField(head, 4);
+  // spl_pkg.propose gives the terms in the order they were chosen (e.g. the best ones first): the list by date and row,
+  // the meetings numbered by date
+  terms  := TStringList.Create;
+  meetNo := TStringList.Create;
   List.Items.BeginUpdate;
   try
     for t := 2 to n do begin
       e := ExtractWord(t, res, ['|']);
+      terms.Add(Copy(e, 1, 10) + Format('%.4d%.5d', [StrToIntDef(splField(e, 2), 0), t]) + '|' + e);
+    end;
+    terms.Sort;
+    for t := 0 to terms.Count - 1 do begin
+      e := Copy(terms[t], Pos('|', terms[t]) + 1, MaxInt);
+      if meetNo.IndexOfName(splField(e, 4)) < 0 then meetNo.Add(splField(e, 4) + '=' + intToStr(meetNo.Count + 1));
       d := EncodeDate(StrToInt(Copy(e, 1, 4)), StrToInt(Copy(e, 6, 2)), StrToInt(Copy(e, 9, 2)));
       item := List.Items.Add;
       item.Caption := Copy(e, 1, 10);
-      item.SubItems.Add(days[DayOfTheWeek(d)]);
-      item.SubItems.Add(hourLabel(StrToInt(ExtractWord(2, e, [';']))));
-      item.SubItems.Add(StringReplace(ExtractWord(3, e, [';']), '.', DecimalSeparator, []));
-      item.SubItems.Add(ExtractWord(4, e, [';']));
-      item.Data := Pointer(StrToInt(ExtractWord(2, e, [';'])));   // row of the grid
+      item.SubItems.Add(dayNames[DayOfTheWeek(d)]);
+      item.SubItems.Add(hourLabel(StrToInt(splField(e, 2))));
+      item.SubItems.Add(StringReplace(splField(e, 3), '.', DecimalSeparator, []));
+      item.SubItems.Add(meetNo.Values[splField(e, 4)]);
+      item.SubItems.Add(resName('L', splField(e, 5)));
+      item.SubItems.Add(resName('R', splField(e, 6)));
+      // 6: the group (the item planned in parallel - its group)
+      if splField(e, 7) = '' then item.SubItems.Add(GroName)
+                             else item.SubItems.Add(splField(ExtraInfo.Values[splField(e, 7)], 4));
+      item.SubItems.Add(splField(e, 5));   // 7: lecturer id (not shown)
+      item.SubItems.Add(splField(e, 6));   // 8: room id (not shown)
+      item.SubItems.Add(splField(e, 7));   // 9: item id - an item planned in parallel (not shown)
+      item.Data := Pointer(StrToInt(splField(e, 2)));   // row of the grid
       item.Checked := true;
     end;
   finally
     List.Items.EndUpdate;
+    terms.Free;
+    meetNo.Free;
   end;
   if status = 'OK' then
-    LStatus.Caption := 'Terminy bez konfliktów na ' + ExtractWord(2, head, [';']) + ' godz. Odznacz niepotrzebne i dodaj.'
+    LStatus.Caption := 'Terminy bez konfliktów na ' + splField(head, 2) + ' godz. Odznacz niepotrzebne i dodaj.'
   else
-    LStatus.Caption := 'Brakuje ' + ExtractWord(3, head, [';']) + ' z ' + ExtractWord(2, head, [';']) +
-                       ' godz. - nie ma wiêcej wolnych terminów (zmieñ dzieñ, godziny, salê albo sposób).';
+    LStatus.Caption := 'Brakuje ' + splField(head, 3) + ' z ' + splField(head, 2) +
+                       ' godz. - nie ma wiêcej wolnych terminów spe³niaj¹cych warunki (zmieñ dni, godziny, roz³o¿enie, ograniczenia albo salê).';
+  if note <> '' then LStatus.Caption := LStatus.Caption + ' ' + note;
   BAdd.Enabled := List.Items.Count > 0;
+end;
+
+//"Porównaj warianty": the terms with each way of "Roz³o¿enie w semestrze" (the other settings as set), a list with the
+//covered hours and the cost (gaps of the group, new days, preferred terms - the lower the better); the chosen one is shown
+procedure TSplScheduleDlg.VariantsClick(Sender : TObject);
+var f : TForm;
+    lv : TListView;
+    b : TButton;
+    t, k, days : integer;
+    keep : integer;
+    res, head, dd, last : string;
+    it : TListItem;
+begin
+  keep := Spread.ItemIndex;
+  f := TForm.Create(self);
+  try
+    f.Caption := 'Porównaj warianty';
+    f.BorderStyle := bsDialog;
+    f.Position := poOwnerFormCenter;
+    f.ClientWidth := 600; f.ClientHeight := 250;
+    f.Font.Name := 'Tahoma';
+    lv := TListView.Create(f);
+    with lv do begin
+      Parent := f; SetBounds(8, 8, 584, 196); ViewStyle := vsReport; RowSelect := true; ReadOnly := true; HideSelection := false;
+      with Columns.Add do begin Caption := 'Roz³o¿enie';  Width := 300; end;
+      with Columns.Add do begin Caption := 'Zaplanowano'; Width := 80; Alignment := taRightJustify; end;
+      with Columns.Add do begin Caption := 'Brakuje';     Width := 60; Alignment := taRightJustify; end;
+      with Columns.Add do begin Caption := 'Dni';         Width := 50; Alignment := taRightJustify; end;
+      with Columns.Add do begin Caption := 'Koszt';       Width := 70; Alignment := taRightJustify; end;
+    end;
+    Screen.Cursor := crHourGlass;
+    progressBegin(0);
+    try
+      for t := 0 to Spread.Items.Count - 1 do begin
+        progressSet(round(t * 100 / Spread.Items.Count));
+        Spread.ItemIndex := t;
+        ProposeClick(nil);
+        res := LastRes;
+        if res = '' then exit;   // wrong settings - the message was shown
+        head := ExtractWord(1, res, ['|']);
+        if splField(head, 1) = 'ERR' then exit;
+        // days with a meeting (the rows of the item - without an item id)
+        days := 0; last := '';
+        for k := 2 to WordCount(res, ['|']) do begin
+          dd := Copy(ExtractWord(k, res, ['|']), 1, 10);
+          if dd <> last then begin inc(days); last := dd; end;
+        end;
+        it := lv.Items.Add;
+        it.Caption := Spread.Items[t];
+        it.SubItems.Add(StringReplace(FloatToStr(StrToFloatDef(StringReplace(splField(head, 2), '.', DecimalSeparator, []), 0) -
+                                                  StrToFloatDef(StringReplace(splField(head, 3), '.', DecimalSeparator, []), 0)), '.', DecimalSeparator, []));
+        it.SubItems.Add(StringReplace(splField(head, 3), '.', DecimalSeparator, []));
+        it.SubItems.Add(intToStr(days));
+        it.SubItems.Add(StringReplace(splField(head, 5), '.', DecimalSeparator, []));
+        it.Data := Pointer(t);
+      end;
+    finally
+      progressEnd;
+      Screen.Cursor := crDefault;
+      Spread.ItemIndex := keep;
+    end;
+    // the best: most hours covered, then the lowest cost
+    k := 0;
+    for t := 1 to lv.Items.Count - 1 do
+      if (StrToFloatDef(lv.Items[t].SubItems[1], 0) < StrToFloatDef(lv.Items[k].SubItems[1], 0)) or
+         ((StrToFloatDef(lv.Items[t].SubItems[1], 0) = StrToFloatDef(lv.Items[k].SubItems[1], 0)) and
+          (StrToFloatDef(lv.Items[t].SubItems[3], 0) < StrToFloatDef(lv.Items[k].SubItems[3], 0))) then k := t;
+    if lv.Items.Count > 0 then begin lv.Items[k].Selected := true; lv.Items[k].Caption := lv.Items[k].Caption + '  (polecany)'; end;
+    b := TButton.Create(f);
+    with b do begin Parent := f; SetBounds(412, 214, 100, 25); Caption := 'Wybierz'; Default := true; ModalResult := mrOK; end;
+    b := TButton.Create(f);
+    with b do begin Parent := f; SetBounds(518, 214, 74, 25); Caption := 'Anuluj'; Cancel := true; ModalResult := mrCancel; end;
+    with TLabel.Create(f) do begin
+      Parent := f; Left := 8; Top := 219;
+      Caption := 'Koszt: okienka grupy, nowe dni, preferencje - mniej = lepiej';
+    end;
+    if (f.ShowModal = mrOK) and (lv.Selected <> nil) then begin
+      Spread.ItemIndex := integer(lv.Selected.Data);
+      ProposeClick(nil);
+    end else
+      ClearList;
+  finally
+    f.Free;
+  end;
 end;
 
 //the checked terms as classes - the same insert as in the main window (planner_utils_insert_classes: canInsertClass,
 //insert_classes); the transaction as in FMain.insertClasses (the changes are saved / undone with Zapisz / Cofnij)
+//2026-11: each term alone - saved (commit) when added; a term rejected by the database or by the rules of the school
+//(planner_utils_ext: before_insert_classes - not added without an error, after_insert_classes - an error) does not
+//undo the other terms; one message with the rejected terms at the end
 procedure TSplScheduleDlg.AddClick(Sender : TObject);
 var t, ok, cnt : integer;
     cl : TClass_;
-    e : string;
+    e, x, gro1, cntSql, errs : string;
+    nErr : integer;
+    before : integer;
+  function groCount : integer;
+  begin
+    result := StrToIntDef(DModule.SingleValue(cntSql), 0);
+  end;
+  procedure rejected(msg : string);
+  begin
+    inc(nErr);
+    if nErr <= 10 then errs := errs + cr + e + ', ' + IntToStr(cl.hour) + ': ' + msg;
+  end;
 begin
   cnt := 0;
   for t := 0 to List.Items.Count - 1 do if List.Items[t].Checked then inc(cnt);
   if cnt = 0 then begin SError('Zaznacz terminy'); exit; end;
   dmodule.CommitTrans;
   ok := 0;
+  nErr := 0;
+  errs := '';
   Screen.Cursor := crHourGlass;
+  raiseException := true;
+  progressBegin(0);
   try
     for t := 0 to List.Items.Count - 1 do begin
       if not List.Items[t].Checked then continue;
+      progressSet(round((ok + nErr) * 100 / cnt));
       e := List.Items[t].Caption;
       cl.id           := 0;
       cl.day          := DateTimeToTimeStamp(EncodeDate(StrToInt(Copy(e, 1, 4)), StrToInt(Copy(e, 6, 2)), StrToInt(Copy(e, 9, 2))));
       cl.hour         := integer(List.Items[t].Data);
       cl.fill         := 100;
-      cl.sub_id       := StrToInt(SubId);
-      cl.for_id       := StrToInt(ForId);
+      // a row of an item planned in parallel - its subject, form and group
+      x := List.Items[t].SubItems[9];
+      if x = '' then begin
+        cl.sub_id := StrToInt(SubId);
+        cl.for_id := StrToInt(ForId);
+        cl.calc_gro_ids := GroId;
+      end else begin
+        cl.sub_id := StrToInt(splField(ExtraInfo.Values[x], 1));
+        cl.for_id := StrToInt(splField(ExtraInfo.Values[x], 2));
+        cl.calc_gro_ids := splField(ExtraInfo.Values[x], 3);
+      end;
       cl.class_colour := 0;
       cl.owner        := dm.UserName;
-      cl.calc_lec_ids := LecId;
-      cl.calc_gro_ids := GroId;
-      cl.calc_rom_ids := RomId;
-      cl.desc1 := ''; cl.desc2 := ''; cl.desc3 := ''; cl.desc4 := '';
-      if planner_utils_insert_classes(cl, '', -1, false) then inc(ok);
+      cl.calc_lec_ids := List.Items[t].SubItems[7];   // the lecturer of the term (the given one or chosen by propose)
+      cl.calc_rom_ids := List.Items[t].SubItems[8];
+      cl.desc1 := Desc1.Text; cl.desc2 := Desc2.Text; cl.desc3 := ''; cl.desc4 := '';
+      // classes of the group at the term before / after: before_insert_classes may skip the class without an error
+      gro1 := ExtractWord(1, cl.calc_gro_ids, [';', ',']);
+      cntSql := 'select count(*) from gro_cla where gro_id = ' + NVL(gro1, '0') + ' and day = to_date(''' + Copy(e, 1, 10) +
+                ''', ''yyyy-mm-dd'') and hour = ' + IntToStr(cl.hour);
+      before := groCount;
+      try
+        if planner_utils_insert_classes(cl, '', -1, false) then begin
+          if (gro1 <> '') and (groCount <= before) then begin
+            dmodule.RollbackTrans;
+            rejected('odrzucone przez regu³y uczelni');
+          end else begin
+            dmodule.CommitTrans;
+            inc(ok);
+          end;
+        end else rejected('odrzucone (kontrola zajêcia)');
+      except
+        on E2 : Exception do begin
+          dmodule.RollbackTrans;
+          rejected(Trim(Copy(E2.Message, 1, 200)));
+        end;
+      end;
     end;
   finally
+    progressEnd;
+    raiseException := false;
     Screen.Cursor := crDefault;
   end;
   Added := Added + ok;
-  Info('Dodano zajêæ: ' + intToStr(ok) + ' z ' + intToStr(cnt) + '.');
+  if nErr = 0 then
+    Info('Dodano zajêæ: ' + intToStr(ok) + ' z ' + intToStr(cnt) + '.')
+  else
+    SError('Dodano zajêæ: ' + intToStr(ok) + ' z ' + intToStr(cnt) + '. Nie dodano: ' + intToStr(nErr) + cr + errs +
+           iif(nErr > 10, cr + '...', ''));
   if ok > 0 then ModalResult := mrOK;
 end;
 
-function SPL_ITEMSSchedule(aItemId, aViewLecId, aViewRomId : string) : integer;
+// the window "Rozplanuj" for the item; prev - the settings of the previous item (nil - a single item), seqText -
+// "Pozycja n z m" (a sequence: "Pomiñ" / "Przerwij"); mr - the result of the window
+//the settings of "Rozplanuj" kept between the openings of the window and the sessions (the registry of the user,
+//SetSystemParam - ShortString: one key per setting 'SPL_SCHEDULE_<name>', the value after '='; no key - never saved).
+//The lecturer and the room are not kept (they come from the item / the main window) - only between the items of one
+//"Rozplanuj" of the checked items (prev)
+procedure splStoreScheduleSettings(sl : TStrings);
+var t : integer;
+    n : string;
+begin
+  for t := 0 to sl.Count - 1 do begin
+    n := sl.Names[t];
+    if (n = '') or (n = 'RomId') or (n = 'LecId') then continue;
+    SetSystemParam('SPL_SCHEDULE_' + n, '=' + Copy(sl.Values[n], 1, 250));
+  end;
+end;
+
+procedure splLoadScheduleSettings(dlg : TSplScheduleDlg; sl : TStrings);
+var t : integer;
+    n, v : string;
+begin
+  dlg.SaveSettings(sl);   // the names of the settings (with the values of the window now)
+  for t := sl.Count - 1 downto 0 do begin
+    n := sl.Names[t];
+    if (n = 'RomId') or (n = 'LecId') then begin sl.Delete(t); continue; end;
+    v := GetSystemParam('SPL_SCHEDULE_' + n);
+    if Copy(v, 1, 1) = '=' then sl.Values[n] := Copy(v, 2, 255);   // '' - removes the line: ApplySettings - empty / not changed
+  end;
+end;
+
+function splScheduleItem(aItemId, aViewLecId, aViewRomId : string; prev : TStrings; seqText : string; var mr : integer;
+                         aTogether : string = '') : integer;
 var dlg : TSplScheduleDlg;
-    per, labels, hidden, lbl : string;
+    stored : TStringList;
+    per, labels, lbl, shown, info, hf : string;
     no, k : integer;
+    isLecture : boolean;
 begin
   result := 0;
   if not Assigned(FBrowseSPL_ITEMS) then FBrowseSPL_ITEMS := TFBrowseSPL_ITEMS.Create(Application);
   dlg := TSplScheduleDlg.CreateDlg(nil);
   try
-    dmodule.SingleValue('select i.id, i.gro_id, i.sub_id, i.for_id, i.lec_id, i.per_id, i.planned_hours'+
-                        ', spl_pkg.scheduled_hours_now(i.id) sch, sub.name||'', ''||xfor.name||'' - ''||gro.abbreviation sub_dsp'+
+    // spl_pkg.schedule_info: 'is lecture;days shown in the period;hours to plan;planned hours'
+    dmodule.SingleValue('select i.id, i.gro_id, i.sub_id, i.for_id, i.lec_id, i.per_id, spl_pkg.schedule_info(i.id) info'+
+                        ', sub.name||'', ''||xfor.name||'' - ''||gro.abbreviation sub_dsp, gro.abbreviation gro_name'+
                         '  from spl_items i, subjects sub, forms xfor, groups gro'+
                         ' where i.id = '+aItemId+' and sub.id = i.sub_id and xfor.id = i.for_id and gro.id = i.gro_id');
     with dmodule.QWork do begin
@@ -824,45 +1460,163 @@ begin
       dlg.SubId  := FieldByName('sub_id').AsString;
       dlg.ForId  := FieldByName('for_id').AsString;
       dlg.LecId  := FieldByName('lec_id').AsString;
+      dlg.GroName := FieldByName('gro_name').AsString;
       per        := FieldByName('per_id').AsString;
+      info       := FieldByName('info').AsString;
+      isLecture  := splField(info, 1) = '1';
+      shown      := splField(info, 2);
       dlg.LInfo.Caption := FieldByName('sub_dsp').AsString + '.   Do zaplanowania: ' +
-        FormatFloat('0.##', FieldByName('planned_hours').AsFloat - FieldByName('sch').AsFloat) + ' z ' +
-        FormatFloat('0.##', FieldByName('planned_hours').AsFloat) + ' godz.';
+        StringReplace(splField(info, 3), '.', DecimalSeparator, []) + ' z ' + StringReplace(splField(info, 4), '.', DecimalSeparator, []) + ' godz.' +
+        iif(splField(info, 5) <> '', '   Trudnoœæ: ' + StringReplace(splField(info, 5), '.', DecimalSeparator, []) + '%', '');
+      dlg.LInfo.Hint := 'Trudnoœæ: godziny do zaplanowania / wolne terminy grupy i wyk³adowcy w okresie. Ponad 100% - nie da siê bez zmian';
     end;
     dlg.ItemHasLec := dlg.LecId <> '';
     if not dlg.ItemHasLec then dlg.LecId := aViewLecId;   // item without lecturer: the lecturer of the main window
-    if dlg.LecId <> '' then dlg.LecEdit.Text := FBrowseSPL_ITEMS.resourceName(1, dlg.LecId);
+    if dlg.LecId <> '' then dlg.LecEdit.Text := dlg.resName('L', dlg.LecId);
     if dlg.ItemHasLec then begin dlg.LecEdit.Color := clBtnFace; dlg.LecEdit.Cursor := crDefault; dlg.LecEdit.Hint := 'Wyk³adowca pozycji planu'; end
-                      else dlg.LecEdit.Hint := 'Pozycja bez wyk³adowcy - wybierz wyk³adowcê (kliknij)';
+                      else dlg.LecEdit.Hint := 'Pozycja bez wyk³adowcy - kliknij, aby wybraæ wyk³adowcê, albo naciœnij "Bez wyk³adowcy"';
     dlg.RomId := aViewRomId;
-    if dlg.RomId <> '' then dlg.RomEdit.Text := FBrowseSPL_ITEMS.resourceName(3, dlg.RomId);
+    if dlg.RomId <> '' then dlg.RomEdit.Text := dlg.resName('R', dlg.RomId);
+    dlg.UpdateSources;
+    // lectures before the class - not for a lecture
+    dlg.LPct.Visible  := not isLecture;
+    dlg.Pct.Visible   := not isLecture;
+    dlg.LPct2.Visible := not isLecture;
+    dlg.LecWeek.Visible := not isLecture;
+    dlg.LecDay.Visible  := not isLecture;
+    dlg.LLecDay.Visible := not isLecture;
+    // items in parallel: their subject, form, group (AddClick) and "Razem z" in the window
+    if aTogether <> '' then begin
+      dlg.Together := aTogether;
+      dmodule.openSQL('select i.id, i.sub_id, i.for_id, i.gro_id, gro.abbreviation gro_name, xfor.name for_name'+
+                      '  from spl_items i, groups gro, forms xfor'+
+                      ' where i.id in ('+aTogether+') and gro.id = i.gro_id and xfor.id = i.for_id order by gro.abbreviation');
+      info := '';
+      with dmodule.QWork do begin
+        First;
+        while not Eof do begin
+          dlg.ExtraInfo.Values[FieldByName('id').AsString] := FieldByName('sub_id').AsString + ';' + FieldByName('for_id').AsString + ';' +
+                                                              FieldByName('gro_id').AsString + ';' + FieldByName('gro_name').AsString;
+          info := merge(info, FieldByName('gro_name').AsString + ' (' + FieldByName('for_name').AsString + ')', ', ');
+          Next;
+        end;
+      end;
+      dlg.Caption := 'Rozplanuj razem (równolegle)';
+      dlg.LInfo.Caption := dlg.LInfo.Caption + '   Razem z: ' + info;
+    end;
+    // "Tygodnie z okresu": spl_pkg.plan_periods - 'id;name|...', the period of the item first
+    info := dmodule.SingleValue('select spl_pkg.plan_periods('+aItemId+') from dual');
+    for k := 1 to WordCount(info, ['|']) do begin
+      lbl := ExtractWord(k, info, ['|']);
+      dlg.PlanPer.Items.AddObject(splField(lbl, 2) + iif(k = 1, '  (okres pozycji)', ''), TObject(StrToInt(splField(lbl, 1))));
+    end;
+    dlg.PlanPer.ItemIndex := 0;
+    // "Obok zajêæ pozycji": spl_pkg.adjacent_items - 'id;label|...'
+    info := dmodule.SingleValue('select spl_pkg.adjacent_items('+aItemId+') from dual');
+    for k := 1 to WordCount(info, ['|']) do begin
+      lbl := ExtractWord(k, info, ['|']);
+      dlg.AdjItem.Items.AddObject(splField(lbl, 2), TObject(StrToInt(splField(lbl, 1))));
+    end;
 
-    // rows of the grid of the period: own labels (ATTRIBS_14), hidden rows (ATTRIBS_15) left out
-    dmodule.SingleValue('select hours_per_day, attribs_14, attribs_15 from periods where id = '+per);
+    // rows of the grid of the period: own labels (ATTRIBS_14); all rows - also the rows hidden in the period (ATTRIBS_15),
+    // the classes can be put there too. Days of the week hidden in the period: unchecked and disabled
+    dmodule.SingleValue('select hours_per_day, attribs_14 from periods where id = '+per);
     labels := dmodule.QWork.FieldByName('attribs_14').AsString;
-    hidden := dmodule.QWork.FieldByName('attribs_15').AsString;
+    for k := 1 to 7 do
+      if Copy(shown, k, 1) <> '+' then begin
+        dlg.Days[k].Checked := false;
+        dlg.Days[k].Enabled := false;
+        dlg.Days[k].Hint    := dlg.Days[k].Hint + ' - dzieñ wy³¹czony w okresie';
+      end;
     dmodule.openSQL('select no, caption, hour_from from grids where no between 1 and '+
                     intToStr(dmodule.QWork.FieldByName('hours_per_day').AsInteger)+' order by no');
     with dmodule.QWork do begin
       First;
       while not Eof do begin
         no := FieldByName('no').AsInteger;
-        if (hidden = '') or (Copy(hidden, ((no - 1) mod Length(hidden)) + 1, 1) <> '-') then begin
+        begin
           lbl := Trim(ExtractWord(no, labels, [',']));
           if lbl = '' then lbl := Trim(FieldByName('caption').AsString);
           lbl := intToStr(no) + '.  ' + lbl + iif(Trim(FieldByName('hour_from').AsString) <> '', '  (' + Trim(FieldByName('hour_from').AsString) + ')', '');
           dlg.HFrom.Items.AddObject(lbl, TObject(no));
           dlg.HTo.Items.AddObject(lbl, TObject(no));
+          dlg.BreakFrom.Items.AddObject(lbl, TObject(no));
+          dlg.BreakTo.Items.AddObject(lbl, TObject(no));
+          // lunch break by default from the first row from 11:00 to the last row starting before 14:00
+          hf := Trim(FieldByName('hour_from').AsString);
+          if Length(hf) = 4 then hf := '0' + hf;   // 9:00 -> 09:00
+          if (hf <> '') and (hf >= '11:00') and (dlg.BreakFrom.ItemIndex < 0) then dlg.BreakFrom.ItemIndex := dlg.BreakFrom.Items.Count - 1;
+          if (hf <> '') and (hf < '14:00') then dlg.BreakTo.ItemIndex := dlg.BreakTo.Items.Count - 1;
         end;
         Next;
       end;
     end;
     dlg.HFrom.ItemIndex := 0;
     dlg.HTo.ItemIndex   := dlg.HTo.Items.Count - 1;
-    k := dlg.ShowModal;
-    if k = mrOK then result := dlg.Added else result := dlg.Added;
+    if dlg.BreakFrom.ItemIndex < 0 then dlg.BreakFrom.ItemIndex := dlg.BreakFrom.Items.Count div 3;
+    if dlg.BreakTo.ItemIndex < dlg.BreakFrom.ItemIndex then dlg.BreakTo.ItemIndex := dlg.BreakFrom.ItemIndex;
+    if seqText <> '' then begin
+      dlg.Caption := 'Rozplanuj - ' + seqText;
+      dlg.LInfo.Caption := seqText + ':  ' + dlg.LInfo.Caption;
+      dlg.BSkip.Visible := true;
+      dlg.BClose.Caption := 'Przerwij';
+      dlg.BClose.Hint := 'Zakoñcz rozplanowanie zaznaczonych pozycji';
+      dlg.BClose.ShowHint := true;
+    end;
+    // the settings: of the previous item of the checked ones, otherwise the last ones used (also in earlier sessions)
+    stored := TStringList.Create;
+    try
+      if (prev <> nil) and (prev.Count > 0) then dlg.ApplySettings(prev)
+      else begin
+        splLoadScheduleSettings(dlg, stored);
+        dlg.ApplySettings(stored);
+      end;
+      mr := dlg.ShowModal;
+      dlg.SaveSettings(stored);
+      splStoreScheduleSettings(stored);
+      if prev <> nil then prev.Assign(stored);
+    finally
+      stored.Free;
+    end;
+    result := dlg.Added;
   finally
     dlg.Free;
+  end;
+end;
+
+function SPL_ITEMSSchedule(aItemId, aViewLecId, aViewRomId : string) : integer;
+var mr : integer;
+begin
+  result := splScheduleItem(aItemId, aViewLecId, aViewRomId, nil, '', mr);
+end;
+
+function SPL_ITEMSScheduleTogether(aItemIds : TStrings; aViewLecId, aViewRomId : string) : integer;
+var t, mr : integer;
+    others : string;
+begin
+  result := 0;
+  if aItemIds.Count = 0 then exit;
+  others := '';
+  for t := 1 to aItemIds.Count - 1 do others := merge(others, aItemIds[t], ',');
+  result := splScheduleItem(aItemIds[0], aViewLecId, aViewRomId, nil, '', mr, others);
+end;
+
+// the items in the given order; the window for every item ("Dodaj" or "Pomiñ" - the next item, "Przerwij" - the end)
+function SPL_ITEMSScheduleSeq(aItemIds : TStrings; aViewLecId, aViewRomId : string) : integer;
+var t, mr : integer;
+    prev : TStringList;
+begin
+  result := 0;
+  prev := TStringList.Create;
+  try
+    for t := 0 to aItemIds.Count - 1 do begin
+      mr := mrNone;
+      result := result + splScheduleItem(aItemIds[t], aViewLecId, aViewRomId, prev,
+                                         'Pozycja ' + intToStr(t + 1) + ' z ' + intToStr(aItemIds.Count), mr);
+      if not (mr in [mrOK, mrIgnore]) then break;
+    end;
+  finally
+    prev.Free;
   end;
 end;
 

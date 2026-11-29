@@ -71,7 +71,7 @@ implementation
 
 {$R *.dfm}
 
-Uses UUtilityParent, AutoCreate, UFProgramSettings, DM, UUtilities, UCommon,
+Uses UUtilityParent, AutoCreate, UFProgramSettings, DM, UUtilities, UCommon, UFFloatingMessage,
   UFMain;
 
 function TFListOrganizer.showList (presType: string; Sender: TObject; ids, displayedItems : string; WordDelim : Char) : tmodalResult;
@@ -234,14 +234,16 @@ procedure TFListOrganizer.BAddClick(Sender: TObject);
 Var KeyValues : String;
     KeyValue  : string;
     t, i      : integer;
+    dup       : integer;   //2026-11: resources already in the list - one fading message (FFloatingMessage) at the end
 begin
+dup := 0;
 if resType ='L' then begin
   KeyValue := '';
   If LECTURERSShowModalAsMultiSelect(KeyValues,'','0=0','') = mrOK Then Begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
      If ExistsValue( replace(lbIds.Items.CommaText,',',';') , [';'], KeyValue)
-     Then SError('Ten zasób ju¿ zosta³ wybrany')
+     Then inc(dup)
      Else begin
        lbIds.Items.Add(KeyValue);
        lbNames.Items.Add( DModule.SingleValue(sql_LECDESC+KeyValue) );
@@ -260,7 +262,7 @@ if resType='G' then begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
      If ExistsValue( replace(lbIds.Items.CommaText,',',';'), [';'], KeyValue)
-      Then SError('Ten zasób ju¿ zosta³ wybrany')
+      Then inc(dup)
       Else begin
        lbIds.Items.Add(KeyValue);
        lbNames.Items.Add( DModule.SingleValue(sql_GRODESC+KeyValue) );
@@ -279,7 +281,7 @@ if resType='R' then begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
      If ExistsValue( replace(lbIds.Items.CommaText,',',';'), [';'], KeyValue)
-      Then SError('Ten zasób ju¿ zosta³ wybrany')
+      Then inc(dup)
       Else begin
        lbIds.Items.Add(KeyValue);
        lbNames.Items.Add( DModule.SingleValue(sql_ResCat0DESC+KeyValue) );
@@ -298,7 +300,7 @@ if resType='R2' then begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
      If existsValue(replace(lbIds.Items.CommaText,',',';'), [';'], KeyValue)
-      Then SError('Ten zasób ju¿ zosta³ wybrany')
+      Then inc(dup)
       Else begin
        lbIds.Items.Add(KeyValue);
        lbNames.Items.Add( DModule.SingleValue(sql_ResCat1DESC+KeyValue) );
@@ -313,6 +315,8 @@ end;
 
  //BSelect.Enabled := lbNames.Items.Count >0;
  RefreshRowButtons;
+ if dup = 1 then FFloatingMessage.showModal('Ten zasób ju¿ zosta³ wybrany')
+ else if dup > 1 then FFloatingMessage.showModal('Te zasoby ju¿ zosta³y wybrane (' + IntToStr(dup) + ')');
 end;
 
 procedure TFListOrganizer.BitBtn1Click(Sender: TObject);

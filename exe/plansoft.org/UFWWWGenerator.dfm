@@ -1262,8 +1262,8 @@ inherited FWWWGenerator: TFWWWGenerator
           Top = 55
           Width = 268
           Height = 17
-          Hint = 'Plik Barcody.docx w folderze witryny: kody QR sal (4 na stronie) do wydrukowania i naklejenia na drzwi - po zeskanowaniu telefonem otwiera si'#281' plan sali na bie'#380#261'cy tydzie'#324
-          Caption = 'Generuj barcody dla sal do pliku Barcody.docx'
+          Hint = 'Plik KodyQR.docx w folderze witryny: kody QR sal (4 na stronie) do wydrukowania i naklejenia na drzwi - po zeskanowaniu telefonem otwiera si'#281' plan sali na bie'#380#261'cy tydzie'#324
+          Caption = 'Generuj kody QR dla sal do pliku KodyQR.docx'
           ParentShowHint = False
           ShowHint = True
           TabOrder = 3

@@ -11,8 +11,9 @@ commit;
 --   SPL_ITEM_CLA  - classes linked to a study plan item (equivalent of TT_CLA)
 --   SPL_SEQ       - sequence for both tables
 --   SPL_PKG       - recalculation, generating the plan from classes
+--   SUB_TOPICS    - topics of classes of a subject (syllabus), see below; independent of "Plan studiow 2"
 --
--- Oracle 10g compatible. The script can be run more than once (existing objects are skipped).
+-- Oracle 11g or later (LISTAGG). The script can be run more than once (existing objects are skipped).
 
 declare
   procedure ddl(s varchar2, ignore_code number) is
@@ -86,4 +87,70 @@ begin
 end;
 /
 
+-- Topics of classes (syllabus) - SUB_TOPICS, application from version 2026-11-28: the list of topics of a subject, one
+-- topic per meeting, in order (Slowniki | Przedmioty, button "Tematy zajec"); for one form of classes or for all forms
+-- of the subject (FOR_ID empty - used when the form has no list of its own). "Uzupelnij tematy" (toolbar of the main
+-- window) writes the topic of each meeting to CLASSES.DESC2 ("Info dla studentow") - spl_pkg.topics_*.
+-- TOPIC has the size of CLASSES.DESC2.
+declare
+  procedure ddl(s varchar2, ignore_code number) is
+  begin
+    execute immediate s;
+  exception
+    when others then
+      if sqlcode <> ignore_code then raise; end if;
+  end;
+begin
+  ddl('create table sub_topics ('||
+      '  id               number        not null'||
+      ' ,sub_id           number        not null'||
+      ' ,for_id           number'||
+      ' ,topic_no         number        not null'||
+      ' ,topic            varchar2(200) not null'||
+      ' ,creation_date    date          default sysdate not null'||
+      ' ,created_by       varchar2(30)  default user    not null'||
+      ' ,last_update_date date          default sysdate not null'||
+      ' ,last_updated_by  varchar2(30)  default user    not null'||
+      ' ,constraint sub_topics_pk     primary key (id)'||
+      ' ,constraint sub_topics_sub_fk foreign key (sub_id) references subjects (id) on delete cascade'||
+      ' ,constraint sub_topics_for_fk foreign key (for_id) references forms    (id) on delete cascade'||
+      ')', -955);  -- ORA-00955: name is already used
+  -- one topic per number in the list of the subject and form (an empty form counts as one value)
+  ddl('create unique index sub_topics_uk on sub_topics (sub_id, nvl(for_id, 0), topic_no)', -955);
+  ddl('create index sub_topics_for_i on sub_topics (for_id)', -955);
+end;
+/
+
+create or replace trigger sub_topics_bu
+  before update on sub_topics
+  for each row
+begin
+  :new.last_update_date := sysdate;
+  :new.last_updated_by  := user;
+end;
+/
+
 *** Install package spl_pkg
+*** Install package cla_interface_pkg (claIds for the export of the timetable; LISTAGG / REGEXP_COUNT)
+-- planner_utils.insert_classes: the class inserted with CALC_LECTURERS / GROUPS / ROOMS at once - no UPDATE after the
+-- INSERT, one row in CLASSES_HISTORY per class inserted instead of two (I and U)
+*** Install package planner_utils
+
+-- public synonyms of the new objects (SPL_ITEMS, SPL_ITEM_CLA, SPL_SEQ, SPL_PKG, SUB_TOPICS ...) for the other users
+DECLARE
+CURSOR TEMP
+IS
+select 'CREATE PUBLIC SYNONYM '||object_name||' FOR '||object_name S from sys.all_objects where owner = user and
+OBJECT_TYPE NOT IN ('SYNONYM', 'INDEX', 'PACKAGE BODY') order by object_name;
+BEGIN
+FOR REC_TEMP IN TEMP
+	LOOP
+		 BEGIN
+			execute immediate REC_TEMP.S;
+		 EXCEPTION
+		 WHEN OTHERS THEN
+			NULL;
+		 END;
+	END LOOP;
+END;
+/

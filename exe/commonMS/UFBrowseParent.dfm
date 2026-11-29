@@ -112,13 +112,39 @@ inherited FBrowseParent: TFBrowseParent
           Height = 14
           Caption = 'Sortuj wg'
         end
+        object LAdvancedFilter: TLabel
+          Left = 46
+          Top = 63
+          Width = 75
+          Height = 13
+          Alignment = taRightJustify
+          Caption = 'Szukanie zaaw.'
+          Font.Charset = DEFAULT_CHARSET
+          Font.Color = clWindowText
+          Font.Height = -11
+          Font.Name = 'MS Sans Serif'
+          Font.Style = []
+          ParentFont = False
+        end
+        object LFind: TLabel
+          Left = 65
+          Top = 37
+          Width = 32
+          Height = 14
+          Alignment = taRightJustify
+          Caption = 'Szukaj'
+        end
         object BFilter: TBitBtn
           Left = 768
           Top = 28
           Width = 25
           Height = 25
-          TabStop = False
           Hint = 'Szukanie zaawansowane'
+          ParentShowHint = False
+          ShowHint = True
+          TabOrder = 11
+          TabStop = False
+          OnClick = BFilterClick
           Glyph.Data = {
             36030000424D3603000000000000360000002800000010000000100000000100
             1800000000000003000000000000000000000000000000000000C0C0C0C0C0C0
@@ -146,39 +172,18 @@ inherited FBrowseParent: TFBrowseParent
             C0C0C0C0C0C0C0C0C0C0C0C0000000C0C0C0FFFFFFFFFFFFC0C0C0C0C0C0C0C0
             C0808080000000C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C000000000000000
             0000000000000000000000000000000000000000000000000000}
-          ParentShowHint = False
-          ShowHint = True
-          OnClick = BFilterClick
-        end
-        object LAdvancedFilter: TLabel
-          Left = 46
-          Top = 63
-          Width = 75
-          Height = 13
-          Alignment = taRightJustify
-          Caption = 'Szukanie zaaw.'
-          Font.Charset = DEFAULT_CHARSET
-          Font.Color = clWindowText
-          Font.Height = -11
-          Font.Name = 'MS Sans Serif'
-          Font.Style = []
-          ParentFont = False
-        end
-        object LFind: TLabel
-          Left = 65
-          Top = 37
-          Width = 32
-          Height = 14
-          Alignment = taRightJustify
-          Caption = 'Szukaj'
         end
         object BSearchValue: TBitBtn
           Left = 792
           Top = 28
           Width = 25
           Height = 25
-          TabStop = False
           Hint = 'Wybierz wartosc z listy'
+          ParentShowHint = False
+          ShowHint = True
+          TabOrder = 12
+          TabStop = False
+          OnClick = BSearchValueClick
           Glyph.Data = {
             36040000424D3604000000000000360000002800000010000000100000000100
             2000000000000004000000000000000000000000000000000000000000000000
@@ -214,9 +219,6 @@ inherited FBrowseParent: TFBrowseParent
             0000000000000000000000000000000000000000000000000000000000000000
             0000000000000000000000000000000000000000000000000000000000000000
             0000000000000000000000000000000000000000000000000000}
-          ParentShowHint = False
-          ShowHint = True
-          OnClick = BSearchValueClick
         end
         object BOleExport: TBitBtn
           Left = 4

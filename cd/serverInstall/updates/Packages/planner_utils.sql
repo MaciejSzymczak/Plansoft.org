@@ -841,6 +841,39 @@ create or replace package body planner_utils is
   end;
 
   -----------------------------------------------------------------------------------------------------------------------------------------------------
+  -- 2026-11: the values of update_lgr (the same SQL) for a class whose LEC_CLA / GRO_CLA / ROM_CLA rows exist but which is
+  -- not inserted into CLASSES yet - insert_classes inserts the class with them at once: no UPDATE after the INSERT (and no
+  -- second, technical row "U" in CLASSES_HISTORY for each class inserted)
+  procedure calc_lgr (pcla_id number
+                     ,o_lecturers out varchar2, o_groups out varchar2, o_rooms out varchar2
+                     ,o_lec_ids out varchar2, o_gro_ids out varchar2, o_rom_ids out varchar2, o_rescat_ids out varchar2) is
+  begin
+    select substrb((select listagg(abbreviation,'; ') WITHIN GROUP (ORDER BY lec_cla.id)
+             from lecturers l,lec_cla
+             where l.id =lec_id and is_child = 'N' and cla_id=pcla_id), 1, 500)
+          ,substrb((select listagg(abbreviation,'; ') WITHIN GROUP (ORDER BY gro_cla.id)
+             from groups g, gro_cla
+             where g.id =gro_id and is_child = 'N' and cla_id=pcla_id), 1, 500)
+          ,substrb((select listagg(r.name||' '||r.attribs_01,'; ') WITHIN GROUP (ORDER BY rom_cla.id)
+             from rooms r, rom_cla
+             where r.id = rom_id and is_child = 'N' and  cla_id=pcla_id), 1, 500)
+          ,substrb((select listagg(l.id,';') WITHIN GROUP (ORDER BY lec_cla.id)
+             from lecturers l,lec_cla
+             where l.id =lec_id and is_child = 'N' and cla_id=pcla_id), 1, 255)
+          ,substrb((select listagg(g.id,';') WITHIN GROUP (ORDER BY gro_cla.id)
+             from groups g, gro_cla
+             where g.id =gro_id and is_child = 'N' and cla_id=pcla_id), 1, 255)
+          ,substrb((select listagg(r.id,';') WITHIN GROUP (ORDER BY rom_cla.id)
+             from rooms r, rom_cla
+             where r.id = rom_id and is_child = 'N' and  cla_id=pcla_id), 1, 255)
+          ,substrb((select listagg(r.rescat_id,';') WITHIN GROUP (ORDER BY rom_cla.id)
+             from rooms r, rom_cla
+             where r.id = rom_id and is_child = 'N' and  cla_id=pcla_id), 1, 255)
+      into o_lecturers, o_groups, o_rooms, o_lec_ids, o_gro_ids, o_rom_ids, o_rescat_ids
+      from dual;
+  end;
+
+  -----------------------------------------------------------------------------------------------------------------------------------------------------
   procedure insert_classes(pday              date
                          ,phour             number
                          ,pfill             number
@@ -1277,10 +1310,14 @@ create or replace package body planner_utils is
     declare
      eOwners varchar2(4000) := addOwners (powner, vcalc_lec_ids, vcalc_gro_ids, vcalc_rom_ids, psub_id, pfor_id);
     begin
+        -- 2026-11: the values of update_lgr computed before the insert (the rows of LEC_CLA / GRO_CLA / ROM_CLA are
+        -- inserted above) - before: insert + update_lgr (two rows in CLASSES_HISTORY: I and U)
+        if prefreshLGR = 'Y' then
+          calc_lgr(cla_seq_nextval, vcalc_lecturers, vcalc_groups, vcalc_rooms, vcalc_lec_ids, vcalc_gro_ids, vcalc_rom_ids, vcalc_rescat_ids);
+        end if;
         insert into classes
                     (id             , day  ,hour  ,fill  ,sub_id  ,for_id  ,owner  ,calc_lec_ids , calc_gro_ids , calc_rom_ids , calc_lecturers , calc_groups , calc_rooms , created_by        , colour  , desc1, desc2, desc3, desc4, calc_rescat_ids)
              values (cla_seq_nextval, vday ,phour ,pfill ,psub_id ,pfor_id ,eOwners,vcalc_lec_ids, vcalc_gro_ids, vcalc_rom_ids, vcalc_lecturers, vcalc_groups, vcalc_rooms, nvl(pcreator,user), pcolour ,pdesc1,pdesc2,pdesc3,pdesc4, vcalc_rescat_ids);
-       if prefreshLGR = 'Y' then update_lgr(cla_seq_nextval); end if;
     end;
 
     if ptt_comb_ids is not null then

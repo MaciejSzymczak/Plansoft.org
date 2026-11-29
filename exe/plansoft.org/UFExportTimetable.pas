@@ -239,11 +239,11 @@ var selL, selG, selR   : TStringList;
       result := result + iif(result = '', '', ', ') + nameOf(kind, Trim(ExtractWord(i, ids, [';'])));
   end;
 
-  // identyfikatory obiektów przypisanych bezpoœrednio do zajêæ (is_child = 'N' - podrzêdne import tworzy sam)
+  // identyfikatory obiektów przypisanych bezpoœrednio do zajêæ (is_child = 'N' - podrzêdne import tworzy sam);
+  // 2026-11: cla_interface_pkg.claIds zamiast LISTAGG (Oracle 10), pe³ne listy (CALC_*_IDS s¹ obcinane do 255 znaków)
   function idList(alias, claTable : string) : string;
   begin
-    result := '(SELECT LISTAGG(XC.'+alias+'_ID, '';'') WITHIN GROUP (ORDER BY XC.ID) FROM '+claTable+' XC'+
-              '  WHERE XC.CLA_ID = CLA.ID AND XC.IS_CHILD = ''N'') '+alias+'_IDS';
+    result := 'cla_interface_pkg.claIds('''+Copy(alias, 1, 1)+''', CLA.ID) '+alias+'_IDS';
   end;
 
 begin

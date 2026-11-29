@@ -291,18 +291,50 @@ begin
 end;
 
 procedure TFBrowsePERIODS.AfterPost;
-var perId : string;
+var perId, state : string;
 begin
- //2026-11: the dates of a period with weeks changed - the weeks keep the old dates (week plans, the website,
- //switching to a week in the grid), so they are created again (like "Utwórz tygodnie")
+ //2026-11: a period with weeks ("Utwórz tygodnie") - the weeks always follow the period, without a message
+ //(visibility of rows, days of the week shown, hours ... must be the same in the weeks):
+ // - the dates changed: the weeks are created again (FMain.createWeeks),
+ // - otherwise: the weeks stay (their ids - e.g. a week chosen in the main window) and get the settings of the period -
+ //   the same columns as SQLCreateWeeks copies (all except the id, name, dates, week visibility, links to the period),
+ //   the days off of the period in their dates and the permissions of the period
  perId := Query.FieldByName('ID').AsString;
- if (perId <> '') and ((Query.FindField('SUB_PERIOD_PARENT') = nil) or Query.FieldByName('SUB_PERIOD_PARENT').IsNull) then
-   if DModule.SingleValue('select case when count(*) > 0 and (min(w.date_from) <> max(p.date_from) or max(w.date_to) <> max(p.date_to))'+
-                          ' then 1 else 0 end from periods w, periods p where p.id = '+perId+' and w.sub_period_parent = p.id') = '1' then
-     if question('Daty okresu nie zgadzaj¹ siê z datami jego tygodni (tygodnie maj¹ daty sprzed zmiany).'+cr+cr+
-                 'Tygodnie s¹ potrzebne do planów tygodniowych, witryny www i przechodzenia do tygodnia w siatce.'+cr+
-                 'Czy utworzyæ tygodnie tego okresu od nowa?') = id_yes then
-       FMain.createWeeks(perId);
+ if (perId <> '') and ((Query.FindField('SUB_PERIOD_PARENT') = nil) or Query.FieldByName('SUB_PERIOD_PARENT').IsNull) then begin
+   state := DModule.SingleValue('select case when count(*) = 0 then ''NONE'''+
+                                ' when min(w.date_from) <> max(p.date_from) or max(w.date_to) <> max(p.date_to) then ''DATES'''+
+                                ' else ''SAME'' end from periods w, periods p where p.id = '+perId+' and w.sub_period_parent = p.id');
+   if state = 'DATES' then FMain.createWeeks(perId)
+   else if state = 'SAME' then
+     DModule.SQL(
+       'declare'+cr+
+       '  pid  number := '+perId+';'+cr+
+       '  cols varchar2(32767);'+cr+
+       'begin'+cr+
+       '  for c in (select column_name from all_tab_columns'+cr+
+       '             where owner = ''PLANNER'' and table_name = ''PERIODS'''+cr+
+       '               and column_name not in (''ID'', ''NAME'', ''DATE_FROM'', ''DATE_TO'', ''INTEGRATION_ID'', ''ATTRIBS_13'','+cr+
+       '                                       ''PARENT_PER_ID'', ''SUB_PERIOD_PARENT'', ''SUB_PERIOD_NUM'','+cr+
+       '                                       ''CREATION_DATE'', ''CREATED_BY'', ''LAST_UPDATE_DATE'', ''LAST_UPDATED_BY'')'+cr+
+       '               and data_type not in (''LONG'', ''LONG RAW'')'+cr+
+       '             order by column_id) loop'+cr+
+       '    cols := cols || case when cols is not null then '','' end || c.column_name;'+cr+
+       '  end loop;'+cr+
+       '  execute immediate ''update periods w set (''||cols||'') = (select ''||cols||'' from periods p where p.id = :1)'+
+                            ' where w.sub_period_parent = :2'' using pid, pid;'+cr+
+       '  delete from holiday_days where per_id in (select id from periods where sub_period_parent = pid);'+cr+
+       '  insert into holiday_days (id, day, hour, type, classes_allowed, per_id)'+cr+
+       '  select res_seq.nextval, hd.day, hd.hour, hd.type, hd.classes_allowed, w.id'+cr+
+       '    from holiday_days hd, periods w'+cr+
+       '   where hd.per_id = pid and w.sub_period_parent = pid and hd.day between w.date_from and w.date_to;'+cr+
+       '  delete from per_pla where per_id in (select id from periods where sub_period_parent = pid);'+cr+
+       '  insert into per_pla (id, per_id, pla_id, access_type)'+cr+
+       '  select perpla_seq.nextval, w.id, p.pla_id, p.access_type'+cr+
+       '    from per_pla p, periods w'+cr+
+       '   where p.per_id = pid and w.sub_period_parent = pid;'+cr+
+       '  commit;'+cr+
+       'end;');
+ end;
  If CurrOperation in [AInsert,ACopy] Then begin
     FSharing.init('I','PER',ID.Text, QUERY.FieldByName('NAME').AsString);
     dmodule.CommitTrans;

@@ -771,7 +771,7 @@ inherited FSettings: TFSettings
         Top = 320
         Width = 155
         Height = 17
-        Caption = 'Poziomy wyk'#322'ad strony'
+        Caption = 'Poziomy uk'#322'ad strony'
         TabOrder = 18
         OnClick = LPdfPrintOutClick
       end
@@ -1427,7 +1427,7 @@ inherited FSettings: TFSettings
         Top = 320
         Width = 129
         Height = 17
-        Caption = 'Poziomy wyk'#322'ad strony'
+        Caption = 'Poziomy uk'#322'ad strony'
         TabOrder = 18
         OnClick = LPdfPrintOutClick
       end
@@ -2083,7 +2083,7 @@ inherited FSettings: TFSettings
         Top = 320
         Width = 129
         Height = 17
-        Caption = 'Poziomy wyk'#322'ad strony'
+        Caption = 'Poziomy uk'#322'ad strony'
         TabOrder = 18
         OnClick = LPdfPrintOutClick
       end
@@ -2803,7 +2803,7 @@ inherited FSettings: TFSettings
         Top = 320
         Width = 129
         Height = 17
-        Caption = 'Poziomy wyk'#322'ad strony'
+        Caption = 'Poziomy uk'#322'ad strony'
         TabOrder = 19
         OnClick = LPdfPrintOutClick
       end

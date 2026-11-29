@@ -201,7 +201,7 @@ async function recalc(s, body) {
 }
 
 // --- "Rozplanuj" -----------------------------------------------------------------------------------------------
-// the item (with permissions), hours still to be planned, rows of the grid of its period (own labels, hidden rows left out)
+// the item (with permissions), hours still to be planned, rows of the grid of its period (own labels; also the rows hidden in the period - classes can be put there)
 async function itemOf(s, id) {
   const r = (await db.query(s.pool, `
     select ${SELECT}, spl_pkg.scheduled_hours_now(i.id) scheduled_now
@@ -214,12 +214,10 @@ async function itemOf(s, id) {
 async function scheduleInfo(s, url) {
   await requireEnabled(s);
   const it = await itemOf(s, num(url.searchParams.get('item')));
-  const per = (await db.query(s.pool, `select hours_per_day, attribs_14, attribs_15 from periods where id = :id`, { id: it.perId }))[0] || {};
+  const per = (await db.query(s.pool, `select hours_per_day, attribs_14 from periods where id = :id`, { id: it.perId }))[0] || {};
   const labels = String(per.ATTRIBS_14 || '').split(',').filter(Boolean);
-  const hidden = String(per.ATTRIBS_15 || '');
   const rows = await db.query(s.pool, `select no, caption, trim(hour_from) hour_from from grids where no between 1 and :n order by no`, { n: per.HOURS_PER_DAY || 0 });
   const hours = rows
-    .filter(r => !hidden || hidden[(r.NO - 1) % hidden.length] !== '-')
     .map(r => ({ no: r.NO, label: `${r.NO}.  ${(labels[r.NO - 1] || r.CAPTION || '').trim()}${r.HOUR_FROM ? '  (' + r.HOUR_FROM + ')' : ''}` }));
   return { item: it, left: Math.max(it.planned - it.scheduled, 0), hours };
 }

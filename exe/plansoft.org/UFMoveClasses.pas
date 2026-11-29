@@ -170,6 +170,8 @@ var selL, selG, selR : TStringList;
     reportFile       : string;
     days, cnt, moved, total, notMoved, weeks : integer;
     committed        : boolean;
+    repLen, repOff   : integer;
+    repHtml          : WideString;
 
   // czy któryœ z identyfikatorów "1;2;3" jest zaznaczony
   function anySelected(ids : string; sel : TStringList) : boolean;
@@ -248,9 +250,9 @@ begin
       // zajêcia i rezerwacje okresu z co najmniej jednym zaznaczonym obiektem;
       // bez zajêæ tworzonych automatycznie (w³aœciciel AUTO - przesuwaj¹ siê z zajêciami, z których powsta³y)
       DModule.OpenSQL(
-        //2026-11: directly assigned objects from CALC_*_IDS (the same as LISTAGG of XXX_CLA with IS_CHILD = 'N', which
-        //Oracle 10 does not have)
-        'SELECT CLA.ID, CLA.OWNER, CLA.CALC_LEC_IDS LEC_IDS, CLA.CALC_GRO_IDS GRO_IDS, CLA.CALC_ROM_IDS ROM_IDS'+
+        //2026-11: directly assigned objects - cla_interface_pkg.claIds (XXX_CLA with IS_CHILD = 'N', without LISTAGG -
+        //Oracle 10; full lists - CALC_*_IDS are cut at 255 characters)
+        'SELECT CLA.ID, CLA.OWNER, cla_interface_pkg.claIds(''L'', CLA.ID) LEC_IDS, cla_interface_pkg.claIds(''G'', CLA.ID) GRO_IDS, cla_interface_pkg.claIds(''R'', CLA.ID) ROM_IDS'+
         ' FROM CLASSES CLA'+
         ' WHERE NVL(CLA.OWNER, ''-'') <> ''AUTO'''+
         '   AND CLA.DAY BETWEEN '+DateToOracle(DateFrom.Date)+' AND '+DateToOracle(DateTo.Date)+
@@ -316,20 +318,19 @@ begin
       notMoved := total - moved;
       //2026-11: the report (CLOB) by its own query with a client cursor, like TFMassImport.SaveReport -
       //QWork (server cursor) returned only the first characters of the CLOB
-      with TADOQuery.Create(self) do try
-        Connection     := DModule.ADOConnection;
-        CursorLocation := clUseClient;
-        CommandTimeout := 1000;
-        ParamCheck     := false;
-        SQL.Text       := 'select cla_interface_pkg.getMoveReport(' + IntToStr(days) + ') from dual';
-        Open;
-        with TStringList.Create do try
-          Text := UTF8Encode(Fields[0].AsString);
-          SaveToFile(reportFile);
-        finally
-          Free;
-        end;
-        Close;
+      //2026-11: and reading the CLOB through ADO (client cursor) can raise "Multiple-step operation generated errors" -
+      //the report is read in parts of 1000 characters (dbms_lob.substr, varchar2); the report is small and quick
+      repLen := StrToIntDef(DModule.SingleValue('select dbms_lob.getlength(cla_interface_pkg.getMoveReport(' + IntToStr(days) + ')) from dual'), 0);
+      repHtml := '';
+      repOff := 1;
+      while repOff <= repLen do begin
+        DModule.SingleValue('select dbms_lob.substr(cla_interface_pkg.getMoveReport(' + IntToStr(days) + '), 1000, ' + IntToStr(repOff) + ') from dual');
+        if not DModule.QWork.Fields[0].IsNull then repHtml := repHtml + DModule.QWork.Fields[0].Value;
+        repOff := repOff + 1000;
+      end;
+      with TStringList.Create do try
+        Text := UTF8Encode(repHtml);
+        SaveToFile(reportFile);
       finally
         Free;
       end;

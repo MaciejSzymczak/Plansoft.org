@@ -40,6 +40,8 @@ inherited FBrowseSPL_ITEMS: TFBrowseSPL_ITEMS
         Top = 209
         Width = 725
         Height = 371
+        Options = [dgTitles, dgIndicator, dgColumnResize, dgColLines, dgRowLines, dgTabs, dgRowSelect, dgAlwaysShowSelection, dgConfirmDelete, dgCancelOnExit]
+        MultiSelect = True
         Columns = <
           item
             Expanded = False

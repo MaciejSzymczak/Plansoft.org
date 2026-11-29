@@ -821,6 +821,8 @@ procedure TFMassImport.TT_Interface_Import (deleteExistingPlan : string);
 var tmpFile : textfile;
     sqlstmt : string;
     query : tadoquery;
+    len, off : integer;
+    html : WideString;
 begin
   FProgress.ProgressBar.Position :=  80;
   FProgress.Refresh;
@@ -851,10 +853,24 @@ begin
   AssignFile(tmpFile,  uutilityParent.ApplicationDocumentsPath +'Plan_Import.html');
   rewrite(tmpFile);
 
-  report.SQL.Clear;
-  report.SQL.Add( 'select tt_interface_pkg.getReport from dual' );
-  report.Open;
-  writeln(tmpFile, UTF8Encode (report.Fields[0].AsString));
+  if FProgramSettings.Plan2Enabled.Checked then begin
+    //2026-11: Plan2 - spl_pkg.import_report (with the created lecturers, groups, subjects, forms), read in parts of
+    //1000 characters (report_chunk) - reading a CLOB through ADO can raise "Multiple-step operation generated errors"
+    len := StrToIntDef(DModule.SingleValue('select spl_pkg.import_report_prepare from dual'), 0);
+    html := '';
+    off := 1;
+    while off <= len do begin
+      DModule.SingleValue('select spl_pkg.report_chunk('+intToStr(off)+') from dual');
+      if not DModule.QWork.Fields[0].IsNull then html := html + DModule.QWork.Fields[0].Value;
+      off := off + 1000;
+    end;
+    writeln(tmpFile, UTF8Encode(html));
+  end else begin
+    report.SQL.Clear;
+    report.SQL.Add( 'select tt_interface_pkg.getReport from dual' );
+    report.Open;
+    writeln(tmpFile, UTF8Encode (report.Fields[0].AsString));
+  end;
 
   closeFile(tmpFile);
   ExecuteFile(uutilityParent.ApplicationDocumentsPath +'Plan_Import.html','','',SW_SHOWMAXIMIZED);

@@ -2,7 +2,7 @@ unit UQRCode;
 
 // QR Code generator (ISO/IEC 18004), byte mode, versions 1..40, error correction L/M/Q/H, automatic version and mask.
 // Port of the algorithm of "QR Code generator library" by Project Nayuki (MIT License, https://www.nayuki.io/page/qr-code-generator-library).
-// Used for the QR codes of rooms (Tworzenie witryny www | "Generuj barcody dla sal do pliku Barcody.docx").
+// Used for the QR codes of rooms (Tworzenie witryny www | "Generuj kody QR dla sal do pliku KodyQR.docx").
 // Delphi 7, no external libraries: the codes are drawn into a bitmap (QRCodeToBitmap).
 
 interface

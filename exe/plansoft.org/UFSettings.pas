@@ -717,9 +717,13 @@ begin
    writeBool('R','RWeekPlans', RWeekPlans.Checked);
    writeBool('R','RCurrentWeek', RCurrentWeek.Checked);
    writeBool('R','ROneLine', ROneLine.Checked);
-   writeBool('R','Rnotes_before', Gnotes_before.Checked);
-   writeBool('R','Rnotes_after', Gnotes_after.Checked);
+   writeBool('R','Rnotes_before', Rnotes_before.Checked);   //2026-11: was Gnotes_before / Gnotes_after
+   writeBool('R','Rnotes_after', Rnotes_after.Checked);
    writeBool('R','RPdfprintOut', RPdfprintOut.Checked);
+   writeBool('R','rpdfg', rpdfg.Checked);   //2026-11: the PDF options of the tab were read but not saved
+   writeBool('R','rpdfl', rpdfl.Checked);
+   writeBool('R','rpdfo', rpdfo.Checked);
+   writeBool('R','rpdfs', rpdfs.Checked);
 
    WriteString ('R','ViewTypeCode'  ,getCode(RViewType));
    WriteString ('R','W'         ,RW.Text);
@@ -772,6 +776,10 @@ begin
    writeBool('S','Snotes_before', Snotes_before.Checked);
    writeBool('S','Snotes_after', Snotes_after.Checked);
    writeBool('S','SPdfprintOut', SPdfprintOut.Checked);
+   writeBool('S','Spdfg', Spdfg.Checked);   //2026-11: the PDF options of the tab were read but not saved
+   writeBool('S','Spdfl', Spdfl.Checked);
+   writeBool('S','Spdfo', Spdfo.Checked);
+   writeBool('S','Spdfs', Spdfs.Checked);
 
    WriteString ('S','ViewTypeCode'  ,getCode(SViewType));
    WriteString ('S','W'         ,SW.Text);

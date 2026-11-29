@@ -947,6 +947,11 @@ type
     //2026-11: Plan2 - item selected in the "Plan studiów" list (Id = '' - none) and drop of an item onto the grid
     plan2Sel  : TSplNodeInfo;
     plan2Drop : boolean;
+    //more items selected (Ctrl - add / remove, Shift - a range): their ids; plan2Sel - merged: the groups and the
+    //lecturers of all of them (one class for all, e.g. a lecture of more groups), the subject and the form - the same
+    plan2SelIds    : TStringList;
+    plan2SelAnchor : integer;   // the row of the last click (Shift - the range from it)
+    plan2DownMulti : boolean;   // pressed on a row of the selection of more items: kept for a drag, one item - a click
     //"Plan studiów" list (instead of TreeRecentlyused, created in code): filters, list, rows read from the database
     plan2Filter   : TPanel;
     plan2Search   : TEdit;
@@ -955,6 +960,10 @@ type
     plan2Edit     : TButton;
     plan2Export   : TButton;
     plan2Import   : TButton;
+    plan2Run      : TButton;       //2026-11: "Rozplanuj" of the checked items
+    plan2Report   : TButton;       //2026-11: quality report of the groups of the list (spl_pkg.quality_report)
+    plan2Checked  : TStringList;   //2026-11: ids of the items checked in the column "Rozplanuj"
+    plan2PrevW, plan2PrevH : integer;   //2026-11: sizes of the left panel / the list before "Plan studiów" (0 - not changed)
     plan2Sort     : TComboBox;
     plan2List     : TDrawGrid;   // the list (a grid - only visible cells are drawn, scrolls fast)
     plan2View     : TList;       // rows of the list: plan2Rows after the search / status, sorted
@@ -1005,8 +1014,11 @@ type
     function  seeAvailableGlyph(aColor : TColor) : TBitmap;
     //2026-11: Plan2
     procedure plan2TreeModeSync;
+    procedure plan2FitPanel;
     function  plan2Active : boolean;
     function  plan2Selected : boolean;
+    procedure plan2SelectIds;
+    procedure plan2ToggleRows(fromRow, toRow : integer; aAdd : boolean);
     procedure plan2FillTree;
     procedure plan2ShowList;
     function  plan2Key : string;
@@ -1026,6 +1038,12 @@ type
     procedure plan2EditClick(Sender: TObject);
     procedure plan2ExportClick(Sender: TObject);
     procedure plan2ImportClick(Sender: TObject);
+    procedure plan2RunClick(Sender: TObject);
+    procedure plan2ListDblClick(Sender: TObject);
+    procedure plan2ReportClick(Sender: TObject);
+    procedure mmGapSuggestionsClick(Sender: TObject);
+    procedure mmTopicsFillClick(Sender: TObject);
+    procedure gapSugButtonSync(aTab : integer);
     procedure plan2SortChange(Sender: TObject);
     procedure plan2ApplySort;
     procedure GridPlan2DragOver(Sender, Source: TObject; X, Y: Integer; State: TDragState; var Accept: Boolean);
@@ -1241,7 +1259,7 @@ Uses AutoCreate, UFDetails, UFWarning,
   UFTTCombinations, UFMassImport, UFExportTimetable, UFCopyMethod, UFAbolitionTime, inifiles, UFMatrix,
   UFDatesSelector, UFActionTree,
   UFCellLayout, UFListOrganizer, UFSUSOS, UFPulpitSelector, UFIntegration, UWebServices,
-  UProgress, UFSelectDate, UUtilities, UFFloatingMessage, UFDataEnrichment,
+  UProgress, UFSelectDate, UUtilities, UFFloatingMessage, USubTopics, UFDataEnrichment,
   FVersions, StrUtils, UFCustomConnectionString, UFDBSpace, UFWaitingTasks, UFBrowseEVENTLOG,
   UFBrowseSPL_ITEMS, CommCtrl;
 
@@ -1473,14 +1491,19 @@ begin
 
   SplLecCond := ''; SplGroCond := '';
   if FMain.plan2Selected then begin
-    if FMain.plan2Sel.LecId <> '' then begin
-      SplLecCond := 'lec_id = '+FMain.plan2Sel.LecId;
-      excludedResources := getExcludedResources(FMain.plan2Sel.LecId,'lec_id');
+    //more items selected - all their lecturers / groups
+    for t := 1 to WordCount(FMain.plan2Sel.LecId, [';']) do begin
+      rid := ExtractWord(t, FMain.plan2Sel.LecId, [';']);
+      SplLecCond := Merge(SplLecCond, 'lec_id = '+rid, ' OR ');
+      excludedResources := getExcludedResources(rid,'lec_id');
       if (excludedResources<>'') then SplLecCond := Merge(SplLecCond, excludedResources, ' OR ');
     end;
-    SplGroCond := 'gro_id = '+FMain.plan2Sel.GroId;
-    excludedResources := getExcludedResources(FMain.plan2Sel.GroId,'gro_id');
-    if (excludedResources<>'') then SplGroCond := Merge(SplGroCond, excludedResources, ' OR ');
+    for t := 1 to WordCount(FMain.plan2Sel.GroId, [';']) do begin
+      rid := ExtractWord(t, FMain.plan2Sel.GroId, [';']);
+      SplGroCond := Merge(SplGroCond, 'gro_id = '+rid, ' OR ');
+      excludedResources := getExcludedResources(rid,'gro_id');
+      if (excludedResources<>'') then SplGroCond := Merge(SplGroCond, excludedResources, ' OR ');
+    end;
   end;
 
    NotLec    := '';
@@ -2337,6 +2360,7 @@ procedure TFMain.RefreshGrid;
   GridPanel.Visible := V;
   Legend.Visible := (TabViewType.TabIndex <4) or (TabViewType.TabIndex=5);
   Shape7a.Visible := (TabViewType.TabIndex <4) or (TabViewType.TabIndex=5);
+  if V then gapSugButtonSync(TabViewType.TabIndex) else gapSugButtonSync(-1);
   bAddClass.Visible := V;
   bAddClass.Enabled := canInsert;
 
@@ -4912,7 +4936,7 @@ var  iniFile : tinifile;
      pPageName                  : string ;
      pAddText                   : string ;
      pTitleSuffix               : string ; //2026-11: "Tytu³: Przyrostek"
-     pQRCodes                   : boolean; //2026-11: Barcody.docx
+     pQRCodes                   : boolean; //2026-11: KodyQR.docx
      pQRDomain                  : string ;
      pDoNotGenerateTableOfCon   : boolean;
      pGoogleUser                : string ;
@@ -7710,6 +7734,7 @@ end;
 // ka¿dej z tych zmian. Teraz rysowanie siatki jest zamro¿one od zalogowania (BLoginClick) do koñca tej procedury
 // i siatka jest rysowana raz, w docelowym uk³adzie.
 procedure TFMain.RefreshAfterOnShowTimer(Sender: TObject);
+var i : integer;
 begin
  RefreshAfterOnShow.Enabled := false;
  SwitchMenu.Down  := (getSystemParam('SwitchMenu.Down')='+') or (getSystemParam('SwitchMenu.Down')='');
@@ -7729,6 +7754,12 @@ begin
    userLogged := true;
  finally
    unfreezeGridPaint;
+ end;
+ //2026-11: TreeMode as at the closing of the program (by the name - "Plan studiów" is added to the list at the start)
+ i := TreeMode.Items.IndexOf(getSystemParam('TreeMode.Text'));
+ if (i > 0) and (i <> TreeMode.ItemIndex) then begin
+   TreeMode.ItemIndex := i;
+   TreeModeChange(nil);
  end;
 end;
 
@@ -7979,7 +8010,8 @@ end;
 
 // upuszczenie: jak pasteArea po cutArea - przeniesienie zajêæ przeci¹ganego obszaru o (dx, dy)
 procedure TFMain.gridDragFinish(X, Y : integer);
-var c, r, dx, dy : integer;
+var c, r, dx, dy, xp, yp, obj, h : integer;
+    ts_ : TTimeStamp;
 begin
   Grid.MouseToCell(X, Y, c, r);
   Grid.Selection := gridDragRect;   // modifyClasses przenosi zajêcia z bie¿¹cego zaznaczenia
@@ -7987,6 +8019,17 @@ begin
   dx := c - gridDragCol;
   dy := r - gridDragRow;
   if (dx = 0) and (dy = 0) then exit;
+  // the target cells: hours only (not a header of a day / a week, not outside the grid) - otherwise nothing moved
+  obj := AObjectId;
+  for xp := gridDragRect.Left to gridDragRect.Right do
+    for yp := gridDragRect.Top to gridDragRect.Bottom do
+      if convertGrid.ColRowToDate(obj, ts_, h, xp, yp) = ConvClass then
+        if (xp + dx < Grid.FixedCols) or (xp + dx > Grid.ColCount - 1) or
+           (yp + dy < Grid.FixedRows) or (yp + dy > Grid.RowCount - 1) or
+           (convertGrid.ColRowToDate(obj, ts_, h, xp + dx, yp + dy) <> ConvClass) then begin
+          FFloatingMessage.showModal('Nie mo¿na przenieœæ zajêæ w to miejsce - to nie jest komórka godziny (np. nag³ówek dnia)');
+          exit;
+        end;
   modifyClasses(dx, dy, clMove, '', '');
   refreshGridAndLegend;
 end;
@@ -8736,6 +8779,8 @@ try
   //do not save data, just exit
   if emergencyExit then exit;
 
+  //2026-11: TreeMode is restored at the next start (RefreshAfterOnShowTimer)
+  if userLogged then setSystemParam('TreeMode.Text', TreeMode.Text);
   //save user from long queries
   if TreeMode.ItemIndex > 2 then TreeMode.ItemIndex := 0;
 
@@ -10304,6 +10349,7 @@ procedure TFMain.TabViewTypeChange(Sender: TObject; NewTab: Integer;
   var AllowChange: Boolean);
 begin
   Legend.Visible := (NewTab <4) or (NewTab=5);
+  gapSugButtonSync(NewTab);
   AllowChange := true;
 end;
 
@@ -10333,14 +10379,20 @@ end;
 
 //2026-11: Plan2 ------------------------------------------------------------------------------------------------
 const C_PLAN2_TREEMODE = 'Plan studiów';
-      C_PLAN2_COLS : array[0..6] of string = ('Przedmiot', 'Forma', 'Grupa', 'Wyk³adowca', 'Zapl. / plan', 'Okres', '');
-      C_PLAN2_WIDTHS : array[0..6] of integer = (130, 70, 60, 100, 75, 90, 75);
-      C_PLAN2_SCHEDULE_COL = 6;   // "Rozplanuj..." - a link in every row
+      C_PLAN2_COLS : array[0..6] of string = ('Przedmiot', 'Forma', 'Grupa', 'Wyk³adowca', 'Zapl. / plan', 'Okres', 'Rozplanuj');
+      C_PLAN2_WIDTHS : array[0..6] of integer = (130, 70, 60, 100, 75, 90, 70);
+      C_PLAN2_SCHEDULE_COL = 6;   // "Rozplanuj" - a check box in every row (the button "Rozplanuj": the checked items)
       // "Sortuj": item of the list -> column of plan2List (-1: order of the plan), descending
       C_PLAN2_SORTS : array[0..6] of string = ('Sortuj: kolejnoœæ', 'Sortuj: przedmiot', 'Sortuj: forma', 'Sortuj: grupa',
                                                'Sortuj: wyk³adowca', 'Sortuj: do zaplanowania', 'Sortuj: okres');
       C_PLAN2_SORT_COL  : array[0..6] of integer = (-1, 0, 1, 2, 3, 4, 5);
       C_PLAN2_SORT_DESC : array[0..6] of boolean = (false, false, false, false, false, true, false);
+
+//2026-11: the item is fully scheduled (scheduled hours >= planned) - nothing to schedule ("Rozplanuj" not active)
+function plan2Done(info : TSplNodeInfo) : boolean;
+begin
+  result := Assigned(info) and (info.Scheduled >= info.Planned - 0.0001);
+end;
 
 var gPlan2SortCol  : integer = -1;   // plan2CompareRows: column (-1: order of the plan), descending
     gPlan2SortDesc : boolean = false;
@@ -10370,10 +10422,56 @@ begin
   if result = 0 then result := a.Pos - b.Pos;
 end;
 
+//"Plan studiów" chosen in TreeMode: the left panel wide enough for the columns of the list and the list higher
+//(only when smaller - a panel widened by the user stays); another item of TreeMode - the sizes from before
+//(when the user has not changed them in the meantime)
+procedure TFMain.plan2FitPanel;
+const C_W = 620;   // columns of the list (C_PLAN2_WIDTHS) + scroll bar
+      C_H = 360;
+var w, h : integer;
+begin
+  if plan2Active then begin
+    w := C_W;
+    if w > ClientWidth div 2 then w := ClientWidth div 2;
+    h := C_H;
+    if h > SearchPanel.ClientHeight div 2 then h := SearchPanel.ClientHeight div 2;
+    if (SearchPanel.Width < w) or (PanelRecentlyUsed.Height < h) then begin
+      if plan2PrevW = 0 then begin plan2PrevW := SearchPanel.Width; plan2PrevH := PanelRecentlyUsed.Height; end;
+      if SearchPanel.Width < w then SearchPanel.Width := w;
+      if PanelRecentlyUsed.Height < h then PanelRecentlyUsed.Height := h;
+    end;
+  end else if plan2PrevW > 0 then begin
+    SearchPanel.Width := plan2PrevW;
+    PanelRecentlyUsed.Height := plan2PrevH;
+    plan2PrevW := 0;
+    plan2PrevH := 0;
+  end;
+end;
+
 //"Plan studiów" in the list of TreeMode only when Plan2 is switched on (Plik | Ustawienia programu)
 procedure TFMain.plan2TreeModeSync;
 var i : integer;
+    mi : TMenuItem;
 begin
+  //2026-11: Raporty i publikowanie | Sugestie: mniej okienek grup (spl_pkg.gap_suggestions) - with Plan2 (spl_pkg)
+  mi := TMenuItem(FindComponent('mmGapSuggestions'));
+  if mi = nil then begin
+    mi := TMenuItem.Create(self);
+    mi.Name    := 'mmGapSuggestions';
+    mi.Caption := 'Sugestie: mniej okienek grup';
+    mi.OnClick := mmGapSuggestionsClick;
+    Narzdzia2.Insert(1, mi);
+  end;
+  mi.Visible := FProgramSettings.Plan2Enabled.Checked;
+  //2026-11: Edycja | Uzupe³nij tematy zajêæ (USubTopics) - always
+  if FindComponent('mmTopicsFill') = nil then begin
+    mi := TMenuItem.Create(self);
+    mi.Name    := 'mmTopicsFill';
+    mi.Caption := 'Uzupe³nij tematy zajêæ...';
+    mi.OnClick := mmTopicsFillClick;
+    Edycja1.Add(mi);
+  end;
+  gapSugButtonSync(TabViewType.TabIndex);
   i := TreeMode.Items.IndexOf(C_PLAN2_TREEMODE);
   if FProgramSettings.Plan2Enabled.Checked then begin
     if i < 0 then TreeMode.Items.Add(C_PLAN2_TREEMODE);
@@ -10403,6 +10501,10 @@ procedure TFMain.plan2SelectInfo(info : TSplNodeInfo);
 var oldId : string;
 begin
   if plan2Sel = nil then plan2Sel := TSplNodeInfo.Create;
+  if Assigned(plan2SelIds) then begin
+    plan2SelIds.Clear;
+    if Assigned(info) then plan2SelIds.Add(info.Id);
+  end;
   oldId := plan2Sel.Id;
   if Assigned(info) then begin
     plan2Sel.Id      := info.Id;
@@ -10417,12 +10519,76 @@ begin
   if plan2Sel.Id <> oldId then seeAvailableReload;
 end;
 
+//plan2Sel from plan2SelIds (more items): Id - the ids (comma separated), GroId / LecId - all groups / lecturers
+//(semicolon separated, without repetitions), SubId / ForId - of the first item (all items - the same)
+procedure TFMain.plan2SelectIds;
+var t : integer;
+    info : TSplNodeInfo;
+    oldId : string;
+    function addValue(values, value : string) : string;
+    begin
+      result := values;
+      if (value <> '') and not ExistsValue(values, [';'], value) then result := Merge(values, value, ';');
+    end;
+begin
+  if plan2Sel = nil then plan2Sel := TSplNodeInfo.Create;
+  oldId := plan2Sel.Id;
+  plan2Sel.Id := ''; plan2Sel.GroId := ''; plan2Sel.LecId := ''; plan2Sel.Caption := '';
+  for t := 0 to plan2Rows.Count - 1 do begin
+    info := TSplNodeInfo(plan2Rows[t]);
+    if plan2SelIds.IndexOf(info.Id) < 0 then continue;
+    if plan2Sel.Id = '' then begin
+      plan2Sel.SubId   := info.SubId;
+      plan2Sel.ForId   := info.ForId;
+      plan2Sel.Caption := info.Caption;
+    end;
+    plan2Sel.Id    := Merge(plan2Sel.Id, info.Id, ',');
+    plan2Sel.GroId := addValue(plan2Sel.GroId, info.GroId);
+    plan2Sel.LecId := addValue(plan2Sel.LecId, info.LecId);
+  end;
+  if plan2SelIds.Count > 1 then plan2Sel.Caption := plan2Sel.Caption + ' (+' + IntToStr(plan2SelIds.Count - 1) + ')';
+  if Assigned(plan2List) then plan2List.Invalidate;
+  if plan2Sel.Id <> oldId then seeAvailableReload;
+end;
+
+//Ctrl / Shift + click: the rows fromRow .. toRow added to the selection (aAdd) or removed (Ctrl on a selected row);
+//only the items of the same subject and form as the selected ones (one class: one subject, one form)
+procedure TFMain.plan2ToggleRows(fromRow, toRow : integer; aAdd : boolean);
+var r, k, skipped : integer;
+    info, first : TSplNodeInfo;
+begin
+  if fromRow > toRow then begin r := fromRow; fromRow := toRow; toRow := r; end;
+  first := nil;
+  for r := 0 to plan2Rows.Count - 1 do
+    if plan2SelIds.IndexOf(TSplNodeInfo(plan2Rows[r]).Id) >= 0 then begin first := TSplNodeInfo(plan2Rows[r]); break; end;
+  skipped := 0;
+  for r := fromRow to toRow do begin
+    info := plan2RowInfo(r);
+    if info = nil then continue;
+    k := plan2SelIds.IndexOf(info.Id);
+    if not aAdd then begin
+      if k >= 0 then plan2SelIds.Delete(k);
+    end else if k < 0 then begin
+      if Assigned(first) and ((info.SubId <> first.SubId) or (info.ForId <> first.ForId)) then begin inc(skipped); continue; end;
+      if first = nil then first := info;
+      plan2SelIds.Add(info.Id);
+    end;
+  end;
+  if skipped > 0 then
+    FFloatingMessage.showModal('Razem mo¿na zaznaczyæ tylko pozycje tego samego przedmiotu i formy (pominiêto: ' + IntToStr(skipped) + ')');
+  plan2SelectIds;
+end;
+
 //controls of the list, created once in the place of TreeRecentlyused
 procedure TFMain.plan2CreateControls;
 var t : integer;
 begin
   if Assigned(plan2List) then exit;
   plan2Rows     := TList.Create;
+  plan2Checked  := TStringList.Create;
+  plan2SelIds   := TStringList.Create;
+  plan2Checked.Sorted     := true;
+  plan2Checked.Duplicates := dupIgnore;
   plan2SortCol  := -1;
   plan2SortDesc := false;
 
@@ -10476,7 +10642,7 @@ begin
   plan2Edit := TButton.Create(self);
   plan2Edit.Parent   := plan2Filter;
   plan2Edit.SetBounds(206, 24, 55, 23);
-  plan2Edit.Caption  := 'Edycja';
+  plan2Edit.Caption  := 'Wiêcej';
   plan2Edit.Hint     := 'Okno "Plan studiów": edycja pozycji, filtry, Przelicz, Powi¹zane zajêcia';
   plan2Edit.ShowHint := true;
   plan2Edit.OnClick  := plan2EditClick;
@@ -10497,6 +10663,22 @@ begin
   plan2Import.ShowHint := true;
   plan2Import.OnClick  := plan2ImportClick;
 
+  plan2Run := TButton.Create(self);
+  plan2Run.Parent   := plan2Filter;
+  plan2Run.SetBounds(140, 24, 65, 23);
+  plan2Run.Caption  := 'Rozplanuj';
+  plan2Run.Hint     := 'Okno "Rozplanuj" po kolei dla pozycji zaznaczonych w kolumnie Rozplanuj, w kolejnoœci planu (Kolejnoœæ)';
+  plan2Run.ShowHint := true;
+  plan2Run.OnClick  := plan2RunClick;
+
+  plan2Report := TButton.Create(self);
+  plan2Report.Parent   := plan2Filter;
+  plan2Report.SetBounds(80, 24, 55, 23);
+  plan2Report.Caption  := 'Raport';
+  plan2Report.Hint     := 'Raport jakoœci planu grup z listy: godziny zaplanowane / w planie, okienka, d³ugie dni, pojedyncze zajêcia, konflikty, za ma³e sale';
+  plan2Report.ShowHint := true;
+  plan2Report.OnClick  := plan2ReportClick;
+
   plan2View := TList.Create;
   plan2List := TDrawGrid.Create(self);
   plan2List.Parent           := PanelRecentlyUsed;
@@ -10508,7 +10690,7 @@ begin
   plan2List.DefaultRowHeight := 18;
   plan2List.DefaultDrawing   := false;
   plan2List.Options          := [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRowSelect, goColSizing, goThumbTracking];
-  plan2List.Hint             := 'Kliknij pozycjê: kropki "Plan" w siatce. Przeci¹gnij na siatkê: dodaj zajêcie. Kliknij nag³ówek: sortuj. Rozplanuj...: terminy na brakuj¹ce godziny';
+  plan2List.Hint             := 'Kliknij pozycjê: kropki "Plan" w siatce. Przeci¹gnij na siatkê: dodaj zajêcie. Kliknij nag³ówek: sortuj. Rozplanuj: zaznacz pozycje i naciœnij przycisk Rozplanuj (nag³ówek kolumny: zaznacz / odznacz wszystkie)';
   plan2List.ShowHint         := true;
   for t := 0 to High(C_PLAN2_COLS) do plan2List.ColWidths[t] := C_PLAN2_WIDTHS[t];
   plan2List.OnDrawCell   := plan2ListDrawCell;
@@ -10516,6 +10698,7 @@ begin
   plan2List.OnMouseDown  := plan2ListMouseDown;
   plan2List.OnMouseMove  := plan2ListMouseMove;
   plan2List.OnMouseUp    := plan2ListMouseUp;
+  plan2List.OnDblClick   := plan2ListDblClick;
 
   plan2SelTimer := TTimer.Create(self);
   plan2SelTimer.Enabled  := false;
@@ -10535,11 +10718,13 @@ begin
   plan2Sort.Width   := iif(w > 300, 140, w div 3);
   plan2Sort.Left    := 2 + w - plan2Sort.Width;
   plan2Search.Width := w - plan2Sort.Width - 2;
-  // buttons at the right edge: Edycja, Export, Import
+  // buttons at the right edge: Rozplanuj, Edycja, Export, Import
   plan2Import.Left  := 2 + w - plan2Import.Width;
   plan2Export.Left  := plan2Import.Left - plan2Export.Width - 1;
   plan2Edit.Left    := plan2Export.Left - plan2Edit.Width - 1;
-  b := plan2Edit.Width + plan2Export.Width + plan2Import.Width + 4;
+  plan2Run.Left     := plan2Edit.Left - plan2Run.Width - 1;
+  plan2Report.Left  := plan2Run.Left - plan2Report.Width - 1;
+  b := plan2Report.Width + plan2Run.Width + plan2Edit.Width + plan2Export.Width + plan2Import.Width + 6;
   plan2Scope.Width  := (w - b) div 2 - 1;
   plan2Status.Left  := 2 + (w - b) div 2 + 1;
   plan2Status.Width := (w - b) - (w - b) div 2 - 1;
@@ -10567,6 +10752,64 @@ begin
   FMassImport.DeletePlan.Checked := false;
   FMassImport.BitBtn3Click(nil);          // import (not a test run): file dialog, import, report
   plan2FillTree;
+end;
+
+//2026-11: a double click on an item of the list "Plan studiów": a small window - "Edycja rekordu" (the item in the window
+//"Plan studiów") or "Rozplanuj" (the window "Rozplanuj" of the item). Not on the header and the column "Rozplanuj"
+//(check box)
+procedure TFMain.plan2ListDblClick(Sender: TObject);
+var c, r : integer;
+    pt : TPoint;
+    info : TSplNodeInfo;
+    id : ShortString;
+    dlg : TForm;
+    btn : TComponent;
+    k, w : integer;
+const names : array[0..2] of string = ('Yes', 'No', 'Cancel');
+      caps  : array[0..2] of string = ('Edycja rekordu', 'Rozplanuj', 'Anuluj');
+begin
+  GetCursorPos(pt);
+  pt := plan2List.ScreenToClient(pt);
+  plan2List.MouseToCell(pt.X, pt.Y, c, r);
+  if (r < 1) or (c = C_PLAN2_SCHEDULE_COL) then exit;
+  info := plan2RowInfo(r);
+  if info = nil then exit;
+  dlg := CreateMessageDialog(info.SubName + ', ' + info.ForName + ' - ' + info.GroName +
+                             iif(info.LecName <> '', ' (' + info.LecName + ')', '') + cr + cr + 'Co chcesz zrobiæ?',
+                             mtConfirmation, [mbYes, mbNo, mbCancel]);
+  try
+    dlg.Caption := 'Plan studiów';
+    for k := 0 to 2 do begin
+      btn := dlg.FindComponent(names[k]);
+      if btn is TButton then TButton(btn).Caption := caps[k];
+    end;
+    // "Edycja rekordu" does not fit - the button 10% wider, the next buttons (and the window if needed) moved right
+    btn := dlg.FindComponent('Yes');
+    if btn is TButton then begin
+      w := Round(TButton(btn).Width * 0.1);
+      TButton(btn).Width := TButton(btn).Width + w;
+      for k := 1 to 2 do
+        if dlg.FindComponent(names[k]) is TButton then
+          TButton(dlg.FindComponent(names[k])).Left := TButton(dlg.FindComponent(names[k])).Left + w;
+      if dlg.FindComponent('Cancel') is TButton then
+        with TButton(dlg.FindComponent('Cancel')) do
+          if Left + Width + 8 > dlg.ClientWidth then dlg.ClientWidth := Left + Width + 8;
+    end;
+    // fully scheduled item - "Rozplanuj" not active
+    if (dlg.FindComponent('No') is TButton) and plan2Done(info) then TButton(dlg.FindComponent('No')).Enabled := false;
+    case dlg.ShowModal of
+      mrYes : begin
+                id := info.Id;   // the list is filled again after the edit - info is not used then
+                if SPL_ITEMSShowModalAsSingleRecord(AEdit, id) = mrOK then begin
+                  plan2Dirty := true;
+                  plan2FillTree;
+                end;
+              end;
+      mrNo  : plan2Schedule(info);
+    end;
+  finally
+    dlg.Free;
+  end;
 end;
 
 //"Edycja": the window "Plan studiów" (UFBrowseSPL_ITEMS), then the list again (items may have been changed)
@@ -10719,7 +10962,7 @@ begin
   plan2View.Sort(plan2CompareRows);
   selRow := -1;
   for t := 0 to plan2View.Count - 1 do
-    if Assigned(plan2Sel) and (plan2Sel.Id <> '') and (TSplNodeInfo(plan2View[t]).Id = plan2Sel.Id) then selRow := t + 1;
+    if (selRow < 0) and Assigned(plan2SelIds) and (plan2SelIds.IndexOf(TSplNodeInfo(plan2View[t]).Id) >= 0) then selRow := t + 1;
   plan2Filling := true;
   try
     plan2List.RowCount := plan2View.Count + 1 + iif(plan2View.Count = 0, 1, 0);   // at least one row under the header
@@ -10728,7 +10971,7 @@ begin
     plan2Filling := false;
   end;
   plan2List.Invalidate;
-  if selRow > 0 then plan2Sel.Caption := TSplNodeInfo(plan2View[selRow - 1]).Caption
+  if selRow > 0 then plan2SelectIds   // the rows read again - the names, the groups, the lecturers
   else if Assigned(plan2Sel) and (plan2Sel.Id <> '') then plan2SelectInfo(nil);   // not on the list any more
 end;
 
@@ -10752,6 +10995,9 @@ end;
 procedure TFMain.plan2ListSelectCell(Sender: TObject; ACol, ARow: Integer; var CanSelect: Boolean);
 begin
   if plan2Filling then exit;
+  if (GetKeyState(VK_CONTROL) < 0) or (GetKeyState(VK_SHIFT) < 0) then exit;   // more rows - plan2ListMouseDown
+  if (GetKeyState(VK_LBUTTON) < 0) and (plan2SelIds.Count > 1) and Assigned(plan2RowInfo(ARow)) and
+     (plan2SelIds.IndexOf(plan2RowInfo(ARow).Id) >= 0) then exit;   // plan2ListMouseDown / MouseUp
   plan2SelTimer.Enabled := false;
   plan2SelTimer.Enabled := true;
 end;
@@ -10764,14 +11010,31 @@ end;
 
 //header: sort by the column (next click - descending); a row: select (drag after a move); empty space: deselect
 procedure TFMain.plan2ListMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
-var c, r : integer;
+var c, r, t, k : integer;
+    allChecked : boolean;
 begin
   plan2DownRow := -1;
   plan2DownCol := -1;
   if Button <> mbLeft then exit;
   plan2List.MouseToCell(X, Y, c, r);
   if r = 0 then begin
-    if (c < 0) or (c = C_PLAN2_SCHEDULE_COL) then exit;
+    if c = C_PLAN2_SCHEDULE_COL then begin
+      // all shown items checked - uncheck them, otherwise check all shown items
+      // only the items to schedule (fully scheduled ones - not active)
+      allChecked := true;
+      for t := 0 to plan2View.Count - 1 do
+        if not plan2Done(TSplNodeInfo(plan2View[t])) and (plan2Checked.IndexOf(TSplNodeInfo(plan2View[t]).Id) < 0) then begin
+          allChecked := false; break;
+        end;
+      for t := 0 to plan2View.Count - 1 do
+        if allChecked or plan2Done(TSplNodeInfo(plan2View[t])) then begin
+          k := plan2Checked.IndexOf(TSplNodeInfo(plan2View[t]).Id);
+          if k >= 0 then plan2Checked.Delete(k);
+        end else plan2Checked.Add(TSplNodeInfo(plan2View[t]).Id);
+      plan2List.Invalidate;
+      exit;
+    end;
+    if c < 0 then exit;
     if c = plan2SortCol then plan2SortDesc := not plan2SortDesc
     else begin plan2SortCol := c; plan2SortDesc := false; end;
     plan2ApplySort;
@@ -10785,6 +11048,25 @@ begin
   plan2DownRow := r;
   plan2DownCol := c;
   plan2DownPt  := Point(X, Y);
+  //Ctrl - the row added to / removed from the selection, Shift - the rows from the last clicked one
+  if (c <> C_PLAN2_SCHEDULE_COL) and (Shift * [ssCtrl, ssShift] <> []) then begin
+    plan2SelTimer.Enabled := false;
+    plan2DownRow := -1;   // no drag
+    if (ssShift in Shift) and (plan2SelAnchor > 0) then plan2ToggleRows(plan2SelAnchor, r, true)
+    else begin
+      plan2ToggleRows(r, r, plan2SelIds.IndexOf(plan2RowInfo(r).Id) < 0);
+      plan2SelAnchor := r;
+    end;
+    exit;
+  end;
+  plan2SelAnchor := r;
+  //a row of the selection of more items: the selection kept - dragging moves all of them (like Windows Explorer);
+  //released without a drag - only this item (plan2ListMouseUp)
+  plan2DownMulti := (c <> C_PLAN2_SCHEDULE_COL) and (plan2SelIds.Count > 1) and (plan2SelIds.IndexOf(plan2RowInfo(r).Id) >= 0);
+  if plan2DownMulti then begin
+    plan2SelTimer.Enabled := false;
+    exit;
+  end;
   if c <> C_PLAN2_SCHEDULE_COL then begin
     plan2SelTimer.Enabled := false;
     plan2SelTimer.Enabled := true;   // also a click on the row selected before (OnSelectCell is not fired then)
@@ -10799,20 +11081,550 @@ begin
   plan2DownRow := -1;
   if plan2DragInfo = nil then exit;
   plan2SelTimer.Enabled := false;
-  plan2SelectInfo(plan2DragInfo);
+  if plan2SelIds.IndexOf(plan2DragInfo.Id) < 0 then plan2SelectInfo(plan2DragInfo);   // a selected row - all selected items
   plan2List.BeginDrag(true);   // GridPlan2DragOver / GridPlan2DragDrop
 end;
 
-//"Rozplanuj..." - a click (press and release on the same cell)
+//"Rozplanuj" - a click (press and release on the same cell) checks / unchecks the item
 procedure TFMain.plan2ListMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
-var c, r : integer;
+var c, r, k : integer;
+    info : TSplNodeInfo;
 begin
+  //pressed on a row of the selection of more items and released without a drag (a drag: plan2DownRow = -1) - this item only
+  if (Button = mbLeft) and plan2DownMulti then begin
+    plan2DownMulti := false;
+    plan2List.MouseToCell(X, Y, c, r);
+    if (plan2DownRow > 0) and (r = plan2DownRow) then begin
+      plan2DownRow := -1;
+      plan2SelectInfo(plan2RowInfo(r));
+      plan2List.Invalidate;
+    end;
+    exit;
+  end;
   if (Button <> mbLeft) or (plan2DownCol <> C_PLAN2_SCHEDULE_COL) then exit;
   plan2List.MouseToCell(X, Y, c, r);
   if (c <> plan2DownCol) or (r <> plan2DownRow) then exit;
   plan2DownRow := -1;
   plan2DownCol := -1;
-  plan2Schedule(plan2RowInfo(r));
+  info := plan2RowInfo(r);
+  if (info = nil) or plan2Done(info) then exit;   // fully scheduled - the check box not active
+  k := plan2Checked.IndexOf(info.Id);
+  if k >= 0 then plan2Checked.Delete(k) else plan2Checked.Add(info.Id);
+  plan2List.Invalidate;
+end;
+
+//"Rozplanuj": the window "Rozplanuj" one after another for the checked items shown in the list, in the order of the plan
+//(spl_pkg.order_items: Kolejnosc, ...); the settings of the window are kept for the next item
+procedure TFMain.plan2RunClick(Sender: TObject);
+var t, n, added : integer;
+    ids, viewRom, mode : string;
+    items : TStringList;
+    dlg : TForm;
+    btn : TComponent;
+
+  //more items: in the order of the plan or the most difficult first (spl_pkg.item_difficulty); '' - cancelled
+  function askOrder : string;
+  var k, w : integer;
+  const names : array[0..3] of string = ('Yes', 'No', 'All', 'Cancel');
+        caps  : array[0..3] of string = ('Kolejnoœæ planu', 'Najtrudniejsze najpierw', 'Razem (równolegle)', 'Anuluj');
+  begin
+    result := '';
+    dlg := CreateMessageDialog('Rozplanowanie ' + intToStr(n) + ' pozycji - w jakiej kolejnoœci?' + cr + cr +
+                               'Kolejnoœæ planu - wed³ug pola Kolejnoœæ.' + cr +
+                               'Najtrudniejsze najpierw - pozycje z najmniejsz¹ liczb¹ wolnych terminów grupy i wyk³adowcy' + cr +
+                               'w stosunku do godzin do zaplanowania (one maj¹ najmniej mo¿liwoœci).' + cr +
+                               'Razem (równolegle) - wszystkie w tych samych terminach, np. laboratoria podgrup: grupy i wyk³adowcy' + cr +
+                               'wolni, ka¿da pozycja w innej sali.',
+                               mtConfirmation, [mbYes, mbNo, mbAll, mbCancel]);
+    try
+      dlg.Caption := 'Rozplanuj';
+      w := 0;
+      for k := 0 to 3 do begin
+        btn := dlg.FindComponent(names[k]);
+        if btn is TButton then begin
+          TButton(btn).Caption := caps[k];
+          TButton(btn).Width := iif(k = 3, 80, 150);
+          TButton(btn).Left := 12 + w;
+          w := w + TButton(btn).Width + 8;
+        end;
+      end;
+      if dlg.ClientWidth < w + 16 then dlg.ClientWidth := w + 16;
+      case dlg.ShowModal of
+        mrYes : result := 'PLAN';
+        mrNo  : result := 'HARD';
+        mrAll : result := 'TOGETHER';
+      end;
+    finally
+      dlg.Free;
+    end;
+  end;
+
+begin
+  ids := '';
+  for t := 0 to plan2View.Count - 1 do
+    if (plan2Checked.IndexOf(TSplNodeInfo(plan2View[t]).Id) >= 0) and not plan2Done(TSplNodeInfo(plan2View[t])) then
+      ids := Merge(ids, TSplNodeInfo(plan2View[t]).Id, ',');
+  if ids = '' then begin
+    SError('Zaznacz pozycje planu w kolumnie "Rozplanuj" (klikniêcie w nag³ówek kolumny zaznacza wszystkie)');
+    exit;
+  end;
+  n := WordCount(ids, [',']);
+  mode := 'PLAN';
+  if n > 1 then mode := askOrder;
+  if mode = '' then exit;
+  viewRom := '';
+  if TabViewType.TabIndex = 2 then viewRom := ExtractWord(1, conResCat0.Text, [';']);
+  items := TStringList.Create;
+  try
+    Screen.Cursor := crHourGlass;
+    try
+      items.CommaText := DModule.SingleValue('select spl_pkg.order_items('''+ids+''', '''+iif(mode = 'TOGETHER', 'PLAN', mode)+''') from dual');
+    finally
+      Screen.Cursor := crDefault;
+    end;
+    if mode = 'TOGETHER' then added := SPL_ITEMSScheduleTogether(items, ExtractWord(1, ConLecturer.Text, [';']), viewRom)
+                         else added := SPL_ITEMSScheduleSeq(items, ExtractWord(1, ConLecturer.Text, [';']), viewRom);
+    if added > 0 then begin
+      plan2Dirty := true;
+      DeepRefreshImmediate('plan2Run');   // new classes in the grid, the list and "Podsumowanie godzin"
+    end;
+  finally
+    items.Free;
+  end;
+end;
+
+//2026-11: window "Sugestie: mniej okienek grup": "Raport" - spl_pkg.gap_suggestions for the semester (a week - its
+//semester) and the groups chosen in the main window or all groups of the period -> HTML in the documents folder (read in
+//parts, report_chunk); "Zmieñ rozk³ad zgodnie z sugestiami" - the moves of that report (spl_pkg.gap_moves_prepare), active
+//after "Raport" only when the planner may make all of them: the owner of all classes moved (only the owner of a class may
+//change it), the permissions to insert / delete classes and to their lecturers, groups, rooms
+type
+  TGapSugDlg = class(TForm)
+  private
+    RGroups : TRadioGroup;
+    LInfo, LStatus : TLabel;
+    BReport, BApply, BClose : TButton;
+    perId, groSel : string;
+    moves : TStringList;    // 'suggestion;class id;yyyymmdd;row from;row to' (in the order of the report)
+    nSug  : integer;
+    procedure ReportClick(Sender : TObject);
+    procedure ApplyClick(Sender : TObject);
+    procedure GroupsClick(Sender : TObject);
+    function  groIds : string;
+    procedure setStatus(const msg : string; good : boolean);
+    function  readChunks(len : integer) : WideString;
+    function  moveClass(const cid, day : string; rowFrom, rowTo : integer; var err : string) : boolean;
+  public
+    constructor CreateDlg(AOwner : TComponent; const aPerId, aGroSel : string);
+    destructor Destroy; override;
+  end;
+
+constructor TGapSugDlg.CreateDlg(AOwner : TComponent; const aPerId, aGroSel : string);
+begin
+  inherited CreateNew(AOwner);
+  perId  := aPerId;
+  groSel := aGroSel;
+  moves  := TStringList.Create;
+  Caption      := 'Sugestie: mniej okienek grup';
+  BorderStyle  := bsDialog;
+  Position     := poOwnerFormCenter;
+  ClientWidth  := 540;
+  ClientHeight := 262;
+  LInfo := TLabel.Create(self);
+  with LInfo do begin
+    Parent := self; Left := 12; Top := 10; Width := 516; Height := 44; AutoSize := false; WordWrap := true;
+    Caption := 'Raport wskazuje zajêcia, które mo¿na przenieœæ na wolne kratki tego samego dnia, aby grupy i ich wyk³adowcy ' +
+               'mieli mniej okienek. Najpierw utwórz raport i przejrzyj sugestie - potem mo¿esz zmieniæ rozk³ad zgodnie z nimi.';
+  end;
+  RGroups := TRadioGroup.Create(self);
+  with RGroups do begin
+    Parent := self; Left := 12; Top := 58; Width := 516; Height := 62; Caption := ' Grupy ';
+    if groSel <> '' then Items.Add('Wybrane w oknie g³ównym');
+    Items.Add('Wszystkie grupy okresu (mo¿e potrwaæ d³u¿ej)');
+    ItemIndex := 0;
+    OnClick := GroupsClick;
+  end;
+  LStatus := TLabel.Create(self);
+  with LStatus do begin
+    Parent := self; Left := 12; Top := 128; Width := 516; Height := 84; AutoSize := false; WordWrap := true;
+  end;
+  BReport := TButton.Create(self);
+  with BReport do begin
+    Parent := self; Left := 12; Top := 224; Width := 110; Height := 27; Caption := 'Raport'; Default := true;
+    OnClick := ReportClick;
+  end;
+  BApply := TButton.Create(self);
+  with BApply do begin
+    Parent := self; Left := 130; Top := 224; Width := 250; Height := 27; Caption := 'Zmieñ rozk³ad zgodnie z sugestiami';
+    Enabled := false; OnClick := ApplyClick;
+  end;
+  BClose := TButton.Create(self);
+  with BClose do begin
+    Parent := self; Left := 438; Top := 224; Width := 90; Height := 27; Caption := 'Zamknij';
+    Cancel := true; ModalResult := mrCancel;
+  end;
+  setStatus('Utwórz raport. Przycisk "Zmieñ rozk³ad zgodnie z sugestiami" bêdzie aktywny po utworzeniu raportu, jeœli mo¿esz ' +
+            'wprowadziæ wszystkie sugerowane zmiany (tylko w³aœciciel zajêæ mo¿e je zmieniaæ).', true);
+end;
+
+destructor TGapSugDlg.Destroy;
+begin
+  moves.Free;
+  inherited;
+end;
+
+function TGapSugDlg.groIds : string;
+begin
+  if (groSel <> '') and (RGroups.ItemIndex = 0) then result := replace(groSel, ';', ',') else result := '';
+end;
+
+procedure TGapSugDlg.setStatus(const msg : string; good : boolean);
+begin
+  LStatus.Caption := msg;
+  if good then LStatus.Font.Color := clWindowText else LStatus.Font.Color := clMaroon;
+end;
+
+//other groups - the report again (the moves belong to the report)
+procedure TGapSugDlg.GroupsClick(Sender : TObject);
+begin
+  if not BApply.Enabled then exit;
+  BApply.Enabled := false;
+  moves.Clear;
+  setStatus('Zmieniono wybór grup - utwórz raport ponownie.', true);
+end;
+
+//the text prepared in the session (spl_pkg.*_prepare) in parts of 1000 characters
+function TGapSugDlg.readChunks(len : integer) : WideString;
+var off : integer;
+begin
+  result := '';
+  off := 1;
+  while off <= len do begin
+    DModule.SingleValue('select spl_pkg.report_chunk('+intToStr(off)+') from dual');
+    if not DModule.QWork.Fields[0].IsNull then result := result + DModule.QWork.Fields[0].Value;
+    off := off + 1000;
+  end;
+end;
+
+procedure TGapSugDlg.ReportClick(Sender : TObject);
+var fileName, txt, owners, o, notOwned, plaId : string;
+    len, t, noPerm : integer;
+    html : WideString;
+    sugs : TStringList;
+begin
+  fileName := uutilityParent.ApplicationDocumentsPath + 'Sugestie_okienka.html';
+  if not CanOverwriteFile(fileName) then exit;
+  BApply.Enabled := false;
+  moves.Clear;
+  nSug := 0;
+  Screen.Cursor := crHourGlass;
+  progressBegin(10);
+  try
+    len := StrToIntDef(DModule.SingleValue('select spl_pkg.gap_suggestions_prepare('+perId+', '+
+             iif(groIds = '', 'null', ''''+groIds+'''')+') from dual'), 0);
+    progressSet(70);
+    html := readChunks(len);
+    progressSet(85);
+    with TStringList.Create do try Text := UTF8Encode(html); SaveToFile(fileName); finally Free; end;
+    // the moves of this report
+    len := StrToIntDef(DModule.SingleValue('select spl_pkg.gap_moves_prepare from dual'), 0);
+    txt := readChunks(len);
+    sugs := TStringList.Create;
+    try
+      //only the whole moves: 'suggestion;class id;yyyymmdd;row from;row to' (numbers) - the rest of the text (e.g. spaces,
+      //an end of line after the last '|') is not a move
+      for t := 1 to WordCount(txt, ['|']) do begin
+        o := Trim(ExtractWord(t, txt, ['|']));
+        if (WordCount(o, [';']) <> 5) or (StrToIntDef(ExtractWord(1, o, [';']), -1) < 0) or
+           (StrToIntDef(ExtractWord(4, o, [';']), -1) < 0) or (StrToIntDef(ExtractWord(5, o, [';']), -1) < 0) then continue;
+        moves.Add(o);
+        if sugs.IndexOf(ExtractWord(1, o, [';'])) < 0 then sugs.Add(ExtractWord(1, o, [';']));
+      end;
+      nSug := sugs.Count;
+    finally
+      sugs.Free;
+    end;
+    // may the planner make all of them
+    notOwned := '';
+    noPerm := 0;
+    if moves.Count > 0 then begin
+      owners := DModule.SingleValue('select spl_pkg.gap_moves_owners from dual');
+      for t := 1 to WordCount(owners, ['|']) do begin
+        o := Trim(ExtractWord(t, owners, ['|']));
+        if (o <> '') and (o <> '-') and not isOwner(o) then notOwned := Merge(notOwned, o, ', ');
+      end;
+      plaId := FMain.getUserOrRoleID;
+      noPerm := StrToIntDef(DModule.SingleValue('select spl_pkg.gap_moves_noperm('+NVL(plaId, '-1')+') from dual'), 0);
+    end;
+  finally
+    progressEnd;
+    Screen.Cursor := crDefault;
+  end;
+  ExecuteFile(fileName, '', '', SW_SHOWMAXIMIZED);
+  if moves.Count = 0 then begin
+    setStatus('Brak sugestii - nie ma czego zmieniaæ.', true);
+    exit;
+  end;
+  txt := 'Sugestii: ' + IntToStr(nSug) + ', zajêæ do przeniesienia: ' + IntToStr(moves.Count) + '.';
+  if not (UUtilityParent.CanInsert and UUtilityParent.CanDelete) then
+    setStatus(txt + cr + 'Nie mo¿esz zmieniæ rozk³adu automatycznie: nie masz uprawnieñ do dodawania i usuwania zajêæ.', false)
+  else if notOwned <> '' then
+    setStatus(txt + cr + 'Nie mo¿esz zmieniæ rozk³adu automatycznie: czêœæ przenoszonych zajêæ nale¿y do innych planistów (' +
+              notOwned + '). Tylko w³aœciciel zajêæ mo¿e je zmieniaæ. Wybierz grupy, których zajêcia s¹ Twoje, albo przenieœ zajêcia rêcznie.', false)
+  else if noPerm > 0 then
+    setStatus(txt + cr + 'Nie mo¿esz zmieniæ rozk³adu automatycznie: do ' + IntToStr(noPerm) + ' przenoszonych zajêæ nie masz ' +
+              'uprawnieñ do planowania (wyk³adowca, grupa lub sala).', false)
+  else begin
+    BApply.Enabled := true;
+    setStatus(txt + cr + 'Mo¿esz zmieniæ rozk³ad zgodnie z sugestiami z raportu.', true);
+  end;
+end;
+
+//one class to the row rowTo of its day (like moving it in the grid: delete + insert, the same checks). The class at the
+//place of the report, the owner, no conflict (canInsertClass), deleted indeed (planner_utils.delete_class may skip it
+//without an error - no permission to the subject), inserted indeed (planner_utils_ext.before_insert_classes may skip it
+//without an error - the rules of the school)
+function TGapSugDlg.moveClass(const cid, day : string; rowFrom, rowTo : integer; var err : string) : boolean;
+var status : integer;
+    oldClass, newClass : TClass_;
+    pttCombIds, gro1, cntSql, msg : string;
+    before : integer;
+begin
+  result := false;
+  DBGetClassByClassId(cid, status, oldClass);
+  if status <> ClassFound then begin err := 'zajêcia nie istniej¹ (zmienione po utworzeniu raportu)'; exit; end;
+  if (oldClass.hour <> rowFrom) or (FormatDateTime('yyyymmdd', TimeStampToDateTime(oldClass.day)) <> day) then begin
+    err := 'zajêcia zmienione po utworzeniu raportu'; exit;
+  end;
+  if (oldClass.owner <> '') and not isOwner(oldClass.owner) then begin err := 'zajêcia u¿ytkownika ' + oldClass.owner; exit; end;
+  newClass := oldClass;
+  newClass.hour := rowTo;
+  if not isOwnerSupervisor(newClass.owner) then newClass.owner := upperCase(dm.UserName);   // like moving in the grid
+  pttCombIds := DModule.SingleValue('select tt_planner.get_tt_cla('+cid+') from dual');
+  gro1 := ExtractWord(1, newClass.calc_gro_ids, [';', ',']);
+  cntSql := 'select count(*) from gro_cla where gro_id = ' + NVL(gro1, '0') + ' and day = to_date(''' + day +
+            ''', ''yyyymmdd'') and hour = ' + IntToStr(rowTo);
+  before := StrToIntDef(DModule.SingleValue(cntSql), 0);
+  if not canInsertClass(newClass, newClass.id, msg) then begin err := msg; exit; end;
+  if not deleteClass(oldClass, -1) then begin err := 'nie mo¿na usun¹æ zajêæ z poprzedniego terminu'; exit; end;
+  if StrToIntDef(DModule.SingleValue('select count(*) from classes where id = ' + cid), 0) > 0 then begin
+    err := 'nie mo¿na usun¹æ zajêæ z poprzedniego terminu (uprawnienia do przedmiotu)'; exit;
+  end;
+  if not planner_utils_insert_classes(newClass, pttCombIds, newClass.id, true) then begin err := 'nie mo¿na wstawiæ zajêæ'; exit; end;
+  if (gro1 <> '') and (StrToIntDef(DModule.SingleValue(cntSql), 0) <= before) then begin
+    err := 'odrzucone przez regu³y uczelni (planner_utils_ext)'; exit;
+  end;
+  result := true;
+end;
+
+//all suggestions one by one (they were found one after another - each on the timetable with the ones before it made).
+//Each suggestion (all its classes) saved alone (commit); a suggestion not possible - undone (rollback) and reported, the
+//next ones go on (the database checks each class: no conflict is possible)
+procedure TGapSugDlg.ApplyClick(Sender : TObject);
+var i, j, k, first, last, okSug, okCla, failSug : integer;
+    seq, err, errs, day : string;
+    ok, autoSaverWasEnabled : boolean;
+    function f(row, col : integer) : string; begin result := ExtractWord(col, moves[row], [';']); end;
+begin
+  if askPL('Przenieœæ ' + IntToStr(moves.Count) + ' zajêæ zgodnie z ' + IntToStr(nSug) + ' sugestiami z raportu?' + cr + cr +
+            'Ka¿da sugestia jest zapisywana w bazie danych od razu po wprowadzeniu - tych zmian nie mo¿na cofn¹æ przyciskiem Cofnij. ' +
+            'Sugestii, której nie da siê wprowadziæ (np. ktoœ zmieni³ rozk³ad po utworzeniu raportu), program nie wprowadza i podaje j¹ na liœcie.',
+            [mbYes, mbNo]) <> mrYes then exit;
+  BApply.Enabled := false;
+  okSug := 0; okCla := 0; failSug := 0; errs := '';
+  dmodule.CommitTrans;
+  autoSaverWasEnabled := FMain.AutoSaver.Enabled;
+  FMain.AutoSaver.Enabled := false;
+  suppressedDeleteClassOwners := '';
+  raiseException := true;
+  Screen.Cursor := crHourGlass;
+  progressBegin(0);
+  try
+    i := 0;
+    while i < moves.Count do begin
+      progressSet(round(i * 100 / moves.Count));
+      seq := f(i, 1);
+      first := i;
+      while (i < moves.Count) and (f(i, 1) = seq) do inc(i);
+      last := i - 1;
+      day := f(first, 3);
+      ok := true; err := '';
+      try
+        // the classes moved down - the last one first, moved up - the first one first (the cells of the others free)
+        for k := 0 to last - first do begin
+          if StrToInt(f(first, 5)) > StrToInt(f(first, 4)) then j := last - k else j := first + k;
+          if not moveClass(f(j, 2), day, StrToInt(f(j, 4)), StrToInt(f(j, 5)), err) then begin ok := false; break; end;
+        end;
+      except
+        on E : Exception do begin ok := false; err := Trim(Copy(E.Message, 1, 200)); end;
+      end;
+      if ok then begin
+        dmodule.CommitTrans;
+        inc(okSug); inc(okCla, last - first + 1);
+      end else begin
+        dmodule.RollbackTrans;
+        inc(failSug);
+        if failSug <= 15 then
+          errs := errs + cr + Copy(day, 7, 2) + '.' + Copy(day, 5, 2) + ', kratki ' + f(first, 4) + '-' + f(last, 4) +
+                  ' na ' + f(first, 5) + '-' + f(last, 5) + ': ' + err;
+      end;
+    end;
+  finally
+    progressEnd;
+    raiseException := false;
+    FMain.AutoSaver.Enabled := autoSaverWasEnabled;
+    Screen.Cursor := crDefault;
+  end;
+  moves.Clear;
+  FMain.DeepRefreshImmediate('gapSuggestions');
+  setStatus('Wprowadzono sugestii: ' + IntToStr(okSug) + ' z ' + IntToStr(nSug) + ' (przeniesiono zajêæ: ' + IntToStr(okCla) + ').' +
+            iif(failSug > 0, ' Nie wprowadzono: ' + IntToStr(failSug) + '.', '') +
+            ' Utwórz raport ponownie, aby zobaczyæ kolejne sugestie.', failSug = 0);
+  if failSug = 0 then
+    Info('Wprowadzono wszystkie sugestie: ' + IntToStr(okSug) + ' (przeniesiono zajêæ: ' + IntToStr(okCla) + ').')
+  else
+    SError('Wprowadzono sugestii: ' + IntToStr(okSug) + ' z ' + IntToStr(nSug) + ' (przeniesiono zajêæ: ' + IntToStr(okCla) + ').' + cr +
+           'Nie wprowadzono: ' + IntToStr(failSug) + ' (te zajêcia zosta³y w poprzednich terminach):' + errs + iif(failSug > 15, cr + '...', ''));
+end;
+
+procedure TFMain.mmGapSuggestionsClick(Sender: TObject);
+var perId : string;
+    dlg : TGapSugDlg;
+begin
+  if isBlank(conPeriod.Text) then begin SError('Wybierz okres'); exit; end;
+  perId := NVL(DModule.SingleValue('select sub_period_parent from periods where id = '+conPeriod.Text), conPeriod.Text);
+  dlg := TGapSugDlg.CreateDlg(self, perId, iif(TabViewType.TabIndex = 1, Trim(ConGroup.Text), ''));
+  try
+    dlg.ShowModal;
+  finally
+    dlg.Free;
+  end;
+end;
+
+//"Uzupe³nij tematy zajêæ": the semester of the period (a week - its semester); the groups chosen in the main window
+//(the timetable of groups) - the list of subjects can be limited to theirs
+procedure TFMain.mmTopicsFillClick(Sender: TObject);
+var perId : string;
+begin
+  if isBlank(conPeriod.Text) then begin SError('Wybierz okres'); exit; end;
+  perId := NVL(DModule.SingleValue('select sub_period_parent from periods where id = '+conPeriod.Text), conPeriod.Text);
+  SubTopicsFill(perId, iif(TabViewType.TabIndex = 1, Trim(ConGroup.Text), ''));
+end;
+
+//the toolbar buttons after SpeedButton5: "Sugestie: mniej okienek grup" - only with Plan2 and the timetable of groups
+//(aTab = 1); "Uzupe³nij tematy zajêæ" - with a timetable shown (aTab >= 0); BUndo and BCloseApp after them
+procedure TFMain.gapSugButtonSync(aTab : integer);
+var btn, btnT : TSpeedButton;
+    x : integer;
+    procedure drawTopicsGlyph(g : TBitmap);
+    var i : integer;
+    begin
+      g.Width := 32; g.Height := 32;
+      with g.Canvas do begin
+        Brush.Color := clWhite; FillRect(Rect(0, 0, 32, 32));
+        // a sheet: numbered topics
+        Pen.Color := clGray; Pen.Width := 1; Brush.Color := clWhite;
+        Rectangle(2, 2, 30, 30);
+        Font.Name := 'Small Fonts'; Font.Size := 6; Font.Style := [fsBold]; Font.Color := $00B5752F;
+        Brush.Style := bsClear;
+        for i := 0 to 2 do TextOut(5, 4 + i * 8, IntToStr(i + 1));
+        Brush.Style := bsSolid;
+        Pen.Color := $00808080; Brush.Color := $00A0A0A0;
+        for i := 0 to 2 do Rectangle(12, 7 + i * 8, 27 - (i mod 2) * 4, 10 + i * 8);
+      end;
+    end;
+    procedure drawGlyph(g : TBitmap);
+    var i : integer;
+    begin
+      g.Width := 32; g.Height := 32;
+      with g.Canvas do begin
+        Brush.Color := clWhite; FillRect(Rect(0, 0, 32, 32));
+        Pen.Width := 1;
+        // a column of cells: classes and a gap
+        for i := 0 to 4 do
+          if i = 2 then begin
+            Pen.Color := clGray; Brush.Style := bsClear; Rectangle(3, 3 + i * 6, 18, 8 + i * 6); Brush.Style := bsSolid;
+          end else begin
+            Pen.Color := $00B5752F; Brush.Color := $00D9A55C; Rectangle(3, 3 + i * 6, 18, 8 + i * 6);
+          end;
+        // an arrow: the last class into the gap
+        Pen.Color := $0028A745; Pen.Width := 2;
+        MoveTo(19, 27); LineTo(27, 27); LineTo(27, 17); LineTo(23, 17);
+        Pen.Width := 1; Brush.Color := $0028A745;
+        Polygon([Point(19, 17), Point(23, 13), Point(23, 21)]);
+      end;
+    end;
+begin
+  btn := TSpeedButton(FindComponent('BGapSug'));
+  if btn = nil then begin
+    btn := TSpeedButton.Create(self);
+    btn.Name     := 'BGapSug';
+    btn.Parent   := SpeedButton5.Parent;
+    btn.Top      := SpeedButton5.Top;
+    btn.Width    := SpeedButton5.Width;
+    btn.Height   := SpeedButton5.Height;
+    btn.Flat     := true;
+    btn.Hint     := 'Sugestie: mniej okienek grup';
+    btn.ShowHint := true;
+    btn.Visible  := false;
+    btn.OnClick  := mmGapSuggestionsClick;
+    drawGlyph(btn.Glyph);
+  end;
+  btn.Visible := Assigned(FProgramSettings) and FProgramSettings.Plan2Enabled.Checked and (aTab = 1);
+  btnT := TSpeedButton(FindComponent('BTopicsFill'));
+  if btnT = nil then begin
+    btnT := TSpeedButton.Create(self);
+    btnT.Name     := 'BTopicsFill';
+    btnT.Parent   := SpeedButton5.Parent;
+    btnT.Top      := SpeedButton5.Top;
+    btnT.Width    := SpeedButton5.Width;
+    btnT.Height   := SpeedButton5.Height;
+    btnT.Flat     := true;
+    btnT.Hint     := 'Uzupe³nij tematy zajêæ (z listy tematów przedmiotu do pola "Info dla studentów")';
+    btnT.ShowHint := true;
+    btnT.Visible  := false;
+    btnT.OnClick  := mmTopicsFillClick;
+    drawTopicsGlyph(btnT.Glyph);
+  end;
+  btnT.Visible := aTab >= 0;
+  x := SpeedButton5.Left + SpeedButton5.Width + 2;
+  btn.Left := x;
+  if btn.Visible then x := x + btn.Width + 2;
+  btnT.Left := x;
+  if btnT.Visible then x := x + btnT.Width + 2;
+  BUndo.Left := x;
+  BCloseApp.Left := x + BUndo.Width + 4;
+end;
+
+//"Raport": spl_pkg.quality_report of the groups of the items shown in the list -> HTML in the documents folder.
+//The report is read in parts of 1000 characters (spl_pkg.quality_report_prepare / report_chunk, varchar2) - reading
+//the CLOB through ADO raised "Multiple-step operation generated errors"
+procedure TFMain.plan2ReportClick(Sender: TObject);
+var t, len, off : integer;
+    ids, fileName : string;
+    html : WideString;
+begin
+  ids := '';
+  for t := 0 to plan2View.Count - 1 do ids := Merge(ids, TSplNodeInfo(plan2View[t]).Id, ',');
+  if ids = '' then begin SError('Lista planu jest pusta'); exit; end;
+  if Length(ids) > 3900 then begin SError('Za du¿o pozycji na liœcie - zawêŸ listê (wyszukiwanie, filtry) i spróbuj ponownie'); exit; end;
+  fileName := uutilityParent.ApplicationDocumentsPath + 'Plan_studiow_raport.html';
+  if not CanOverwriteFile(fileName) then exit;
+  Screen.Cursor := crHourGlass;
+  try
+    len := StrToIntDef(DModule.SingleValue('select spl_pkg.quality_report_prepare('''+ids+''') from dual'), 0);
+    html := '';
+    off := 1;
+    while off <= len do begin
+      DModule.SingleValue('select spl_pkg.report_chunk('+intToStr(off)+') from dual');
+      if not DModule.QWork.Fields[0].IsNull then html := html + DModule.QWork.Fields[0].Value;
+      off := off + 1000;
+    end;
+    with TStringList.Create do try Text := UTF8Encode(html); SaveToFile(fileName); finally Free; end;
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  ExecuteFile(fileName, '', '', SW_SHOWMAXIMIZED);
 end;
 
 //the window "Rozplanuj" for the item (every row; a planned item - the window says so)
@@ -10854,9 +11666,10 @@ begin
 end;
 
 //cells: header (sorted column: (A-Z) / (Z-A)), planned: normal, scheduled: grey, more than planned: red,
-//the selected item: highlighted, "Rozplanuj..." - a link
+//the selected item: highlighted, "Rozplanuj" - a check box
 procedure TFMain.plan2ListDrawCell(Sender: TObject; ACol, ARow: Integer; Rect: TRect; State: TGridDrawState);
 var cv : TCanvas;
+    cb : TRect;
     info : TSplNodeInfo;
     txt : string;
     sel : boolean;
@@ -10864,6 +11677,7 @@ var cv : TCanvas;
     x : integer;
 begin
   cv := plan2List.Canvas;
+  info := nil;
   if ARow = 0 then begin
     cv.Brush.Color := clBtnFace;
     cv.Font.Color  := clBtnText;
@@ -10871,7 +11685,7 @@ begin
     txt := C_PLAN2_COLS[ACol] + iif(ACol = plan2SortCol, iif(plan2SortDesc, ' (Z-A)', ' (A-Z)'), '');
   end else begin
     info := plan2RowInfo(ARow);
-    sel  := Assigned(info) and Assigned(plan2Sel) and (plan2Sel.Id <> '') and (info.Id = plan2Sel.Id);
+    sel  := Assigned(info) and Assigned(plan2SelIds) and (plan2SelIds.IndexOf(info.Id) >= 0);
     if sel then cv.Brush.Color := clHighlight else cv.Brush.Color := clWindow;
     st := [];
     txt := '';
@@ -10883,18 +11697,27 @@ begin
         3: txt := info.LecName;
         4: txt := FormatFloat('0.##', info.Scheduled) + ' / ' + FormatFloat('0.##', info.Planned);
         5: txt := info.PerName;
-        6: txt := 'Rozplanuj...';
       end;
       if sel then cv.Font.Color := clHighlightText
-      else if ACol = C_PLAN2_SCHEDULE_COL then cv.Font.Color := clBlue
       else if info.Scheduled > info.Planned then cv.Font.Color := clRed
       else if info.Scheduled >= info.Planned then cv.Font.Color := clGray
       else cv.Font.Color := clWindowText;
-      if ACol = C_PLAN2_SCHEDULE_COL then st := [fsUnderline];
     end;
   end;
   if cv.Font.Style <> st then cv.Font.Style := st;   // a new font only when the style changes
   cv.FillRect(Rect);
+  // "Rozplanuj": a check box in the middle of the cell
+  if (ACol = C_PLAN2_SCHEDULE_COL) and (ARow > 0) then begin
+    if info = nil then exit;
+    cb.Left   := (Rect.Left + Rect.Right) div 2 - 7;
+    cb.Top    := (Rect.Top + Rect.Bottom) div 2 - 7;
+    cb.Right  := cb.Left + 14;
+    cb.Bottom := cb.Top + 14;
+    if plan2Done(info) then DrawFrameControl(cv.Handle, cb, DFC_BUTTON, DFCS_BUTTONCHECK or DFCS_FLAT or DFCS_INACTIVE)
+    else if plan2Checked.IndexOf(info.Id) >= 0 then DrawFrameControl(cv.Handle, cb, DFC_BUTTON, DFCS_BUTTONCHECK or DFCS_FLAT or DFCS_CHECKED)
+    else DrawFrameControl(cv.Handle, cb, DFC_BUTTON, DFCS_BUTTONCHECK or DFCS_FLAT);
+    exit;
+  end;
   x := Rect.Left + 3;
   if (ACol = 4) and (ARow > 0) then x := Rect.Right - 3 - cv.TextWidth(txt);
   cv.TextRect(Rect, x, Rect.Top + 2, txt);
@@ -10919,7 +11742,7 @@ begin
   Grid.MouseToCell(X, Y, c, r);
   if (c < Grid.FixedCols) or (r < Grid.FixedRows) then exit;
   plan2SelTimer.Enabled := false;
-  plan2SelectInfo(plan2DragInfo);
+  if plan2SelIds.IndexOf(plan2DragInfo.Id) < 0 then plan2SelectInfo(plan2DragInfo);
   if not plan2Selected then exit;
   if not canInsert then begin SError('Brak uprawnieñ do dodawania zajêæ'); exit; end;
   with Grid.Selection do
@@ -11142,6 +11965,7 @@ end;
 procedure TFMain.TreeModeChange(Sender: TObject);
 begin
  if (not plan2Active) and Assigned(plan2Sel) and (plan2Sel.Id <> '') then plan2SelectInfo(nil); //2026-11: Plan2
+ plan2FitPanel; //2026-11: "Plan studiów" - a wider left panel and a higher list
  refreshRecentlyUsed('');
  TreeModeCleanup.Visible := TreeMode.ItemIndex<=2;
 end;
