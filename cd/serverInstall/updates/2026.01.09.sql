@@ -2,7 +2,7 @@
 INSERT INTO system_parameters (name,value) VALUES ('VERSION 2026.01.09', 'INSTALLED');
 commit;
 
-*** install package rep_usos_overlaps
+@@Packages/rep_usos_overlaps.sql
 
 create public synonym rep_usos_overlaps for rep_usos_overlaps;
 

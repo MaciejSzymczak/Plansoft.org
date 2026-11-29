@@ -116,8 +116,8 @@ begin
 end;
 /
 
-*** install package planner_utils
-*** install package waiting_tasks_processor
+@@Packages/planner_utils.sql
+@@Packages/waiting_tasks_processor.sql
 
 
 begin

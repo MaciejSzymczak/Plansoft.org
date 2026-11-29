@@ -79,3 +79,6 @@ sqlnet.log
 temp.udl
 temp.htm
 *.dcu
+
+# logs of AktualizujBazeDanych.ps1
+cd/serverInstall/logs/

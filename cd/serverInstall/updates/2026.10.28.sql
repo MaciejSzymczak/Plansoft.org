@@ -27,4 +27,4 @@ commit;
 --       order by ver, usr;
 --    brak LOGOFF po LOGON = nieprawidłowe zakończenie programu (awaria, zabity proces, zerwane połączenie)
 
-*** Install package planner_utils
+@@Packages/planner_utils.sql

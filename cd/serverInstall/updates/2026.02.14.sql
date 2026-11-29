@@ -4,4 +4,5 @@ commit;
 
 alter table fin_lookup_values modify (description varchar2(200));
 
-*** install package usos_dz_prowadzacy_grup
+--#IF_EXISTS PACKAGE USOS_DZ_PROWADZACY_GRUP
+@@Packages/usos_dz_prowadzacy_grup.sql

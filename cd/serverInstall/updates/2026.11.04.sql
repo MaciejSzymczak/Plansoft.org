@@ -9,4 +9,4 @@ commit;
 -- Bez nowych tabel i innych obiektów - korzysta z CLA_INTERFACE (2026.10.29.sql).
 -- Wymaga wcześniejszego 2026.10.29.sql (tabela CLA_INTERFACE).
 
-*** install package cla_interface_pkg
+@@Packages/cla_interface_pkg.sql

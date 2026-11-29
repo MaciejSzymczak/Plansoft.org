@@ -141,11 +141,12 @@ begin
 end;
 /
 
-*** Install package spl_pkg
-*** Install package cla_interface_pkg (claIds for the export of the timetable; LISTAGG / REGEXP_COUNT)
+@@Packages/spl_pkg.sql
+-- claIds for the export of the timetable; LISTAGG / REGEXP_COUNT
+@@Packages/cla_interface_pkg.sql
 -- planner_utils.insert_classes: the class inserted with CALC_LECTURERS / GROUPS / ROOMS at once - no UPDATE after the
 -- INSERT, one row in CLASSES_HISTORY per class inserted instead of two (I and U)
-*** Install package planner_utils
+@@Packages/planner_utils.sql
 
 -- public synonyms of the new objects (SPL_ITEMS, SPL_ITEM_CLA, SPL_SEQ, SPL_PKG, SUB_TOPICS ...) for the other users
 DECLARE

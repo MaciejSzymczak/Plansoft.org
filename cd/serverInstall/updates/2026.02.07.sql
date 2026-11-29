@@ -2,4 +2,5 @@
 INSERT INTO system_parameters (name,value) VALUES ('VERSION 2026.02.07', 'INSTALLED');
 commit;
 
-*** install package usos_dz_prowadzacy_grup
+--#IF_EXISTS PACKAGE USOS_DZ_PROWADZACY_GRUP
+@@Packages/usos_dz_prowadzacy_grup.sql

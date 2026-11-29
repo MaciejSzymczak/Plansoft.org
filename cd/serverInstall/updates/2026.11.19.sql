@@ -29,4 +29,5 @@ commit;
 -- Log: select * from xxmsztools_eventlog where module_name = 'INTEGRATION_FROM_USOS' order by id desc;
 --      (the message now contains the downloaded cycle codes, e.g. FROM USOS_PLAN:N:2026Z,2026L: OK)
 
-*** Install package usos
+--#IF_EXISTS PACKAGE USOS
+@@Packages/usos.sql

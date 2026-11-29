@@ -13,4 +13,4 @@ where id = -7;
 
 commit;
 
-*** install package planner_utils.
+@@Packages/planner_utils.sql

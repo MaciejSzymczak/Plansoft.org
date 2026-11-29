@@ -32,7 +32,7 @@ create table CLA_INTERFACE (
 
 create index cla_interface_i1 on CLA_INTERFACE (created_by, line_no);
 
-*** install package cla_interface_pkg
+@@Packages/cla_interface_pkg.sql
 
 
 DECLARE

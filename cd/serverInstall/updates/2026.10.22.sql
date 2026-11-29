@@ -18,7 +18,8 @@ begin
 end;
 /
 
-*** Install package planner_utils (before the triggers below: they read planner_utils.res_pla_history)
+-- before the triggers below: they read planner_utils.res_pla_history
+@@Packages/planner_utils.sql
 
 -- History of planner permissions: LEC_PLA, GRO_PLA, ROM_PLA, SUB_PLA, FOR_PLA, PER_PLA, ROL_PLA (tab "Autoryzacje")
 -- Compatible with Oracle 10g (sequence instead of identity column)

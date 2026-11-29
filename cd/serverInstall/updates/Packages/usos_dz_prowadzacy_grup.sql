@@ -121,4 +121,4 @@ begin
 end insertRecords;
 
 END usos_dz_prowadzacy_grup;
-
+/

@@ -2,5 +2,5 @@
 INSERT INTO system_parameters (name,value) VALUES ('VERSION 2026.05.19', 'INSTALLED');
 commit;
 
-*** install package planner_utils.
-*** install package planner_utils_ext.
+@@Packages/planner_utils.sql
+@@Packages/planner_utils_ext.sql
