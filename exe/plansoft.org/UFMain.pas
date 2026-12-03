@@ -4548,12 +4548,17 @@ end;
 procedure TFMain.buildMenu;
  var item : tMenuItem;
      lVisible : boolean;
+     //2026-11: the custom resource categories read once - the 33 comboboxes below used to scroll QWork (a server
+     //cursor) back with First each time, ~60 ms per combobox, ~2 s of every login
+     catNames, catIds : TStringList;
 
      Procedure synchronizeComboboxColor( pcombobox : TComboBox);
-     Var j    : integer;
+     Var j, c : integer;
          tmp  : integer;
      begin
        tmp := pcombobox.ItemIndex;
+       pcombobox.Items.BeginUpdate;   // 2026-11: no redraw of the (owner drawn) combobox after every item
+       try
        with pcombobox.Items do
        begin
          for j := 0 to Count - 1 do
@@ -4572,11 +4577,8 @@ procedure TFMain.buildMenu;
          AddObject('Utworzy³'  , TString.Create('CREATED_BY'));
          AddObject(fprogramSettings.profileObjectNameClass.Text , TString.Create('CLASS')     );
          //
-         dmodule.QWork.first;
-         while not dmodule.QWork.Eof do begin
-          AddObject(dmodule.QWork.fieldByName('NAME').AsString ,  TString.Create(  dmodule.QWork.fieldByName('ID').AsString  )  );
-          dmodule.QWork.Next;
-         end;
+         for c := 0 to catNames.Count - 1 do
+           AddObject(catNames[c], TString.Create(catIds[c]));
          //
          //red color for description
          if not isBlank(FProgramSettings.getClassDescPlural(1)) then AddObject(FProgramSettings.getClassDescPlural(1), TString.Create('DESC1') );
@@ -4586,16 +4588,21 @@ procedure TFMain.buildMenu;
          AddObject('Zasoby - wszystkie', TString.Create('ALL_RES')      );
          AddObject('Brak'      , TString.Create('NONE')      );
        end;
+       finally
+         pcombobox.Items.EndUpdate;
+       end;
 
        if tmp+1 > pcombobox.Items.Count then pcombobox.ItemIndex := -1
                                         else pcombobox.ItemIndex := tmp;
      end;
 
      Procedure synchronizeComboboxDesc( pcombobox : TComboBox);
-     Var j    : integer;
+     Var j, c : integer;
          tmp  : integer;
      begin
        tmp := pcombobox.ItemIndex;
+       pcombobox.Items.BeginUpdate;   // 2026-11: no redraw of the (owner drawn) combobox after every item
+       try
        with pcombobox.Items do
        begin
          for j := 0 to Count - 1 do
@@ -4611,11 +4618,8 @@ procedure TFMain.buildMenu;
          AddObject(fprogramSettings.profileObjectNameL.Text+' Nazwa', TString.Create('L+')         );
          AddObject(fprogramSettings.profileObjectNameG.Text, TString.Create('G')         );
          //
-         dmodule.QWork.first;
-         while not dmodule.QWork.Eof do begin
-          AddObject(dmodule.QWork.fieldByName('NAME').AsString ,  TString.Create(  dmodule.QWork.fieldByName('ID').AsString  )  );
-          dmodule.QWork.Next;
-         end;
+         for c := 0 to catNames.Count - 1 do
+           AddObject(catNames[c], TString.Create(catIds[c]));
          //
          AddObject(fprogramSettings.profileObjectNameC1.Text, TString.Create('S')         );
          AddObject(fprogramSettings.profileObjectNameC2.Text, TString.Create('F')         );
@@ -4630,6 +4634,9 @@ procedure TFMain.buildMenu;
          if not isBlank(FProgramSettings.getClassDescPlural(3)) then AddObject(FProgramSettings.getClassDescPlural(3), TString.Create('DESC3') );
          if not isBlank(FProgramSettings.getClassDescPlural(4)) then AddObject(FProgramSettings.getClassDescPlural(4), TString.Create('DESC4') );
        end;
+       finally
+         pcombobox.Items.EndUpdate;
+       end;
 
        if tmp+1 > pcombobox.Items.Count then pcombobox.ItemIndex := -1
                                         else pcombobox.ItemIndex := tmp;
@@ -4637,6 +4644,9 @@ procedure TFMain.buildMenu;
 
 begin
  // -- buildMenu --
+ catNames := TStringList.Create;
+ catIds   := TStringList.Create;
+ try
  Integration.Visible := dmodule.dbgetSystemParam('INT_IS_ACTIVE') = '1';
  USOSIntegracja1.Visible := isUSOSInstalled;
 
@@ -4657,6 +4667,8 @@ begin
     item.Tag := QWork.fieldByName('ID').AsInteger;
     item.OnClick := RESOURCESClick;
     MM.Items[3].Add(item);
+    catNames.Add(QWork.fieldByName('NAME').AsString);
+    catIds.Add(QWork.fieldByName('ID').AsString);
     QWork.Next;
    end;
  end;
@@ -4879,6 +4891,10 @@ begin
    // problem z pesel
    // movie
  end;
+ finally
+   catNames.Free;
+   catIds.Free;
+ end;
 end;
 
 procedure TFMain.commandLineGrouping     (inifilename : string);
@@ -5011,6 +5027,38 @@ begin
 
      Free;
  end;
+end;
+
+//2026-11: the progress of the login (FProgress) and the time of its steps - written to the log of the program when
+//"SQL log" is on (Plik | Ustawienia programu): "Logon times: po³¹czenie 350 ms; ..."
+var loginBarOn : boolean = false;
+    loginTick0, loginTickPrev : cardinal;
+    loginTimes : string;
+
+//the first call shows the bar; the next ones: the time from the previous call is the time of the step aStep
+procedure loginStep(const aStep : string; aPos : integer);
+var t : cardinal;
+begin
+  t := GetTickCount;
+  if not loginBarOn then begin
+    loginBarOn := true;
+    loginTick0 := t;
+    loginTickPrev := t;
+    loginTimes := '';
+    progressBegin(aPos);
+  end else begin
+    loginTimes := loginTimes + aStep + ' ' + IntToStr(t - loginTickPrev) + ' ms; ';
+    loginTickPrev := t;
+    progressSet(aPos);
+  end;
+end;
+
+procedure loginDone;
+begin
+  if not loginBarOn then exit;
+  loginBarOn := false;
+  progressEnd;
+  fmain.wlog('Logon times: ' + loginTimes + 'razem ' + IntToStr(GetTickCount - loginTick0) + ' ms');
 end;
 
 Function TFMain.Logon : Boolean;
@@ -5152,6 +5200,16 @@ Var aUserName, aPassword, aDBName : ShortString;
   // Bez komunikatów: u¿ytkownik bez uprawnieñ do zmiany tabeli PERIODS po prostu nic nie zmieni.
   procedure ensureSubPeriodColumns;
   begin
+    //2026-11: the columns exist (almost always) - a query on PERIODS, without the slow dictionary view ALL_TAB_COLUMNS
+    try
+      with DModule.QWork do begin
+        SQL.Text := 'select count(*) from planner.periods where 1 = 0 and sub_period_parent is null and sub_period_num is null';
+        Open;
+        Close;
+      end;
+      exit;
+    except
+    end;
     try
       with DModule.QWork do begin
         SQL.Text :=
@@ -5218,18 +5276,15 @@ begin
   if customConnectionString <> '' then begin
 	   DModule.ADOConnection.ConnectionString := customConnectionString;
 	   Try
-       FProgress.Show;
-       FProgress.ProgressBar.Position :=  50;
-       FProgress.Refresh;
+       loginStep('start', 5);
 		   dmodule.ADOConnection.CommandTimeout := 60000;
 		   dmodule.ADOConnection.Open;
 		   dmodule.ADOConnection.BeginTrans;
-       FProgress.Hide;
        SetSystemParam('AutoLogin', 'Yes');
        isSSOLogin := true;
 	   Except
-		  on E:EDatabaseError do begin SetSystemParam('AutoLogin', 'No'); FProgress.Hide; SError('Problem z logowaniem:'+CR+E.Message); end;
-		  on E:exception      do begin SetSystemParam('AutoLogin', 'No'); FProgress.Hide; SError('Problem z logowaniem:'+CR+E.Message); end;
+		  on E:EDatabaseError do begin SetSystemParam('AutoLogin', 'No'); loginDone; SError('Problem z logowaniem:'+CR+E.Message); end;
+		  on E:exception      do begin SetSystemParam('AutoLogin', 'No'); loginDone; SError('Problem z logowaniem:'+CR+E.Message); end;
 	   End;
   end
   else begin
@@ -5259,12 +5314,13 @@ begin
 		 Try
 		   //dmodule.ADOConnection.Attributes :=  dmodule.ADOConnection.Attributes + [xaCommitRetaining];
 		   //dmodule.ADOConnection.Attributes :=  dmodule.ADOConnection.Attributes + [xaAbortRetaining];
+		   loginStep('start', 5);
 		   dmodule.ADOConnection.CommandTimeout := 60000;
 		   dmodule.ADOConnection.Open;
 		   dmodule.ADOConnection.BeginTrans;
 		 Except
-			on E:EDatabaseError do begin SError('Problem z logowaniem:'+CR+E.Message); loginParamsDelivered := false; aPassword := ''; end;
-			on E:exception      do begin SError('Problem z logowaniem:'+CR+E.Message); loginParamsDelivered := false; aPassword := ''; end;
+			on E:EDatabaseError do begin loginDone; SError('Problem z logowaniem:'+CR+E.Message); loginParamsDelivered := false; aPassword := ''; end;
+			on E:exception      do begin loginDone; SError('Problem z logowaniem:'+CR+E.Message); loginParamsDelivered := false; aPassword := ''; end;
 		 End;
 		End;
 	  until DModule.ADOConnection.Connected or userCancelled;
@@ -5272,7 +5328,8 @@ begin
 
 
   Result :=  DModule.ADOConnection.Connected;
-  If Not Result Then Exit;
+  If Not Result Then begin loginDone; Exit; end;
+  loginStep('po³¹czenie', 15);
 
   // przed pierwszym wywo³aniem planner_utils - pakiet przy inicjalizacji sprawdza wersjê programu (min_app_version)
   setSessionAppVersion;
@@ -5281,6 +5338,7 @@ begin
   DModule.SQL(DModule.AdditionalPerrmisions.Strings[0]);
   DModule.SQL('ALTER SESSION SET NLS_SORT=POLISH');
   DModule.SQL('ALTER SESSION SET NLS_LANGUAGE = POLISH');
+  loginStep('sesja', 20);
 
   If Not Assigned(FLegend) Then FLegend := TFLegend.Create(Application);
   dmodule.pResCatId0 := nvl( getSystemParam('RESOURCE_CATEGORY_ID0')  , dmodule.dbgetSystemParam('RESOURCE_CATEGORY_ID0'));
@@ -5302,6 +5360,7 @@ begin
   onpResCatId1Change;
 
   fprogramSettings.loadConfiguration;
+  loginStep('konfiguracja', 30);
 
   If  0=StrToInt(DModule.SingleValue2('select count(1) from SYS.DBA_ROLE_PRIVS WHERE GRANTEE=USER AND GRANTED_ROLE=''PLA_PERMISSION''')) Then Begin
     SError('Nie masz uprawnieñ do korzystania z aplikacji - brak nadanych uprawnieñ');
@@ -5309,9 +5368,11 @@ begin
     Exit;
   End;
 
+  loginStep('uprawnienia', 35);
   ensureSubPeriodColumns; // TYMCZASOWE - do skasowania po 2027.12.31, zob. wy¿ej
   autoUpdate;
   setHistoryEnabled;
+  loginStep('aktualizacje bazy', 45);
 
   //if dmodule.SingleValue('select count(*) from grids') = '0' then uutilities.importPreviousGridSettings;
 
@@ -5375,6 +5436,7 @@ begin
     Ddesc4.Enabled := canEditD;
   Except dm.UserName := ''; SError('Wyst¹pi³ b³¹d krytyczny podczas wykonywania zapytania SELECT * FROM PLANNERS WHERE NAME=USER'); raise; End;
 
+  loginStep('planista', 50);
   dmodule.DbversionInstalled := dmodule.SingleValue('select max(name) from system_parameters where name like ''VERSION%'' order by name desc');
   setUserOrRoleId;
 
@@ -5382,6 +5444,7 @@ begin
   BFastSearchNew.Visible := isIntegrated = false;
 
   buildMenu;
+  loginStep('menu', 55);
 
   dmodule.loadMap('select id,NVL(COLOUR,0) from lecturers order by id', MapLecColors, true);
   dmodule.loadMap('select id,NVL(COLOUR,0) from groups order by id', MapGroColors, true);
@@ -5390,6 +5453,7 @@ begin
   dmodule.loadMap('select lpad(id,10,''0''), upper(last_name||'' ''||first_name) from lecturers order by id', MapLecNames, true);
   dmodule.loadMap('select id, decode(type,''USER'','''',''ROLE'',''Autoryzacja:'',''Zewn.'') || name from planners where (id in (select rol_id from ROL_PLA where pla_id = '+UserID+')) or ('+iif(editSharing,'0=0',' name='''+dm.UserName+'''')+') order by decode(type,''USER'','''',''ROLE'',''Autoryzacja:'',''Zewn.'') || name', MapPlanners, false);
   dmodule.loadMap('select name, parent from planners', MapPlannerSupervisors, true);
+  loginStep('s³owniki', 65);
 
 
   If FcellLayout.D1.ItemIndex = -1 Then FcellLayout.D1.ItemIndex := getItemIndex(FcellLayout.D1, 'NONE');
@@ -5403,12 +5467,15 @@ begin
 
   //load DB Messages
   DBMap.init;
+  loginStep('komunikaty', 70);
 
   CanShow := True;
   LoadPulpit;
+  loginStep('pulpit', 80);
 
   //ConFormChange(nil);
   FCellLayout.refreshLayout;
+  loginStep('uk³ad komórek', 85);
 
   //fmain.wlog('killSessions: Start');
   //try
@@ -5430,6 +5497,7 @@ begin
       AutoSaveCounterDown := -1;
       AutoSaver.Enabled := True;
   end;
+  loginStep('zakoñczenie logowania', 88);
   fmain.wlog('Logon: Done');
 end;
 
@@ -6135,7 +6203,7 @@ begin
  fmain.wlog('BLoginClick: Start');
  dmodule.CommitTrans;
  logonOK := Logon;
- if silentMode then exit;
+ if silentMode then begin loginDone; exit; end;
 
  If logonOK Then
  Begin
@@ -6161,6 +6229,7 @@ begin
     end;
    end;
 
+  loginStep('wersja programu', 90);
   BitBtnCLEARROLE.Visible := not isBlank(conRole.Text) and ((TabViewType.TabIndex <4) or (TabViewType.TabIndex=5));
 
    Self.Menu := MM;
@@ -6177,6 +6246,8 @@ begin
    //to a plain RefreshGrid when there is no period at all (setPeriod would have been skipped, e.g. brand-new/empty DB).
    if not userLogged then freezeGridPaint;
    If Not isBlank(conPeriod.Text) Then setPeriod else RefreshGrid;
+   loginStep('rozk³ad zajêæ', 100);
+   loginDone;
    //BIMP.Enabled := False;
    //BEXP.Enabled := False;
  End
@@ -6184,6 +6255,7 @@ begin
    // 2026-08: login failed or was cancelled after the retry loop in Logon already gave the user
    // every chance to fix their credentials - a locked, unusable FMain behind the login dialog is a dead end,
    // so close the application instead.
+   loginDone;
    Application.Terminate;
  End;
  fmain.wlog('BLoginClick: Stop');
