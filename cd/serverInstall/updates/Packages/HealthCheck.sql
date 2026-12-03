@@ -1,8 +1,8 @@
 create or replace package  HealthCheck is  
 
     /* Attendance_list 
-       @author Maciej Szymczak
-       @version 2023-12-15       
+       * @author Maciej Szymczak
+       * @version 2023-12-15       
      */
 
     function getList  return clob;  

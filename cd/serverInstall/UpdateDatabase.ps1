@@ -19,7 +19,7 @@
 
   Databases older than the last script before -Cutoff (default 2026.01.01) must be updated by hand first.
 
-  Usage:  AktualizujBazeDanych.bat   (or)   powershell -ExecutionPolicy Bypass -File AktualizujBazeDanych.ps1
+  Usage:  UpdateDatabase.bat   (or)   powershell -ExecutionPolicy Bypass -File UpdateDatabase.ps1
           [-Database localhost:1521/XEPDB1 (asked for when not given)] [-Owner PLANNER] [-Source GitHub|<folder updates>] [-Branch master]
           [-WhatIf]  (only shows what would be done)
   The passwords are asked for (never written to files or logs).
@@ -168,11 +168,13 @@ Write-Log ('Wersja bazy danych: ' + $current)
 $pkgDir = Join-Path $updDir 'Packages'
 New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
 $datedRx = '^(\d{4}\.\d{2}\.\d{2})[^\\/]*\.sql$'
-function Save-Normalized([byte[]] $bytes, [string] $path) {
+function Save-Normalized([byte[]] $bytes, [string] $path, [bool] $isPackage = $false) {
   # the files are stored as UTF-8 for SQL*Plus (NLS_LANG AL32UTF8); a file in Windows-1250 is converted
   $strict = New-Object System.Text.UTF8Encoding($false, $true)
   try { $text = $strict.GetString($bytes) } catch { $text = [System.Text.Encoding]::GetEncoding(1250).GetString($bytes) }
   if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+  # SQL*Plus runs a line starting with @ as a script, even inside a comment of a package (@author, @version ...)
+  if ($isPackage) { $text = [regex]::Replace($text, '(?m)^([ \t]*)@(author|version|param|return|see|since|throws|deprecated)\b', '$1* @$2') }
   [System.IO.File]::WriteAllText($path, $text, $utf8)
 }
 $names = @()
@@ -221,13 +223,13 @@ try {
     foreach ($item in ($plist | Where-Object { $_.type -eq 'file' -and $_.name -like '*.sql' })) {
       $tmp = Join-Path $workDir 'download.tmp'
       Invoke-WebRequest -Uri $item.download_url -Headers $headers -UseBasicParsing -OutFile $tmp
-      Save-Normalized ([System.IO.File]::ReadAllBytes($tmp)) (Join-Path $pkgDir $item.name)
+      Save-Normalized ([System.IO.File]::ReadAllBytes($tmp)) (Join-Path $pkgDir $item.name) $true
     }
     Remove-Item -Path (Join-Path $workDir 'download.tmp') -ErrorAction SilentlyContinue
   } else {
     foreach ($n in $pending) { Save-Normalized ([System.IO.File]::ReadAllBytes((Join-Path $Source $n))) (Join-Path $updDir $n) }
     foreach ($f in (Get-ChildItem -Path (Join-Path $Source 'Packages') -Filter '*.sql' -File)) {
-      Save-Normalized ([System.IO.File]::ReadAllBytes($f.FullName)) (Join-Path $pkgDir $f.Name)
+      Save-Normalized ([System.IO.File]::ReadAllBytes($f.FullName)) (Join-Path $pkgDir $f.Name) $true
     }
   }
 } catch { Stop-Update ('Nie można pobrać skryptów: ' + $_.Exception.Message) }

@@ -2,7 +2,7 @@
 
 ## Instalacja u klienta (automatycznie)
 
-Uruchom `cd/serverInstall/AktualizujBazeDanych.bat` (na serwerze bazy danych albo na komputerze z SQL*Plus).
+Uruchom `cd/serverInstall/UpdateDatabase.bat` (na serwerze bazy danych albo na komputerze z SQL*Plus).
 Program:
 
 1. pyta o adres bazy (domyślnie `localhost:1521/XEPDB1`) i hasło użytkownika PLANNER, a jeśli skrypt tego
@@ -44,3 +44,5 @@ trzeba najpierw zaktualizować ręcznie.
     (np. pakiety USOS, które wymagają łącza do bazy USOS);
   * `--#MANUAL <tekst>` – czynność do wykonania ręcznie; trafia do logu i jest pokazywana na końcu.
 * Każdy pakiet w `Packages` kończy się wierszem `/` (osobno specyfikacja i treść pakietu).
+* Żaden wiersz (także w komentarzu) nie może zaczynać się od `@` – SQL*Plus uruchamia go jako skrypt
+  (np. `@version` → „unable to open file version.sql”). W nagłówkach pisz `* @version`, `* @author`.

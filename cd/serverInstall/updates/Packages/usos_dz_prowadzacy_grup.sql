@@ -23,8 +23,8 @@ create or replace package usos_dz_prowadzacy_grup  is
             'Y' : Add no matter of
             'N' : Add only if allocation is missing in USOS (no lecturers at all)
 
-    @author Maciej Szymczak
-    @version 2026.02.16
+    * @author Maciej Szymczak
+    * @version 2026.02.16
     */
     procedure insertRecords( puserOrRoleId number, palways_flag varchar2 default 'Y', pper_id number default null);
 

@@ -2,8 +2,8 @@ create or replace package planner_utils_ext AUTHID CURRENT_USER is
 
    /*
    Schools specific validations
-   @version 2026.05.18
-   @author Maciej Szymczak
+   * @version 2026.05.18
+   * @author Maciej Szymczak
    */
 
 

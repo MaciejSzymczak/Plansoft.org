@@ -18,8 +18,8 @@ create or replace package  diff_catcher is
             --LOG: select to_char(created,'yyyy-mm-dd hh24:mi:ss'), message from xxmsztools_eventlog where module_name = 'DIFF_CATCHER' order by id desc
             end;   
 
-       @author Maciej Szymczak
-       @version 2022-06-29
+       * @author Maciej Szymczak
+       * @version 2022-06-29
        
      */
      

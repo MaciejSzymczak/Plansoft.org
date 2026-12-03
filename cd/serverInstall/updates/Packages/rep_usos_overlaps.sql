@@ -1,8 +1,8 @@
 create or replace package  rep_usos_overlaps is  
 
     /* rep_usos_overlaps 
-       @author Maciej Szymczak
-       @version 2026-01-09       
+       * @author Maciej Szymczak
+       * @version 2026-01-09       
      */
 
     function errors  return number;  

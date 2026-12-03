@@ -2,8 +2,8 @@ create or replace package planner_utils AUTHID CURRENT_USER is
 
    /*
    Toolkit
-   @version 2026.03.08
-   @author Maciej Szymczak
+   * @version 2026.03.08
+   * @author Maciej Szymczak
    */
 
   currentUserOrRoleId number := null;

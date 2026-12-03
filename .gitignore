@@ -80,5 +80,5 @@ temp.udl
 temp.htm
 *.dcu
 
-# logs of AktualizujBazeDanych.ps1
+# logs of UpdateDatabase.ps1
 cd/serverInstall/logs/

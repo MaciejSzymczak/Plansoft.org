@@ -1,8 +1,8 @@
 create or replace package  attendance_list is  
 
     /* Attendance_list 
-       @author Maciej Szymczak
-       @version 2024-06-13       
+       * @author Maciej Szymczak
+       * @version 2024-06-13       
      */
 
     procedure prepare (pDayFrom varchar2, pDayTo varchar2);  
