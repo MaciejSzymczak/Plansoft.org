@@ -127,6 +127,9 @@ type
     settingsLoaded : boolean;
   public
     defaultFolder : string;
+    // 2026-12: FMain.GenerateWWW shows FProgress while the window is opened (the lists of the period);
+    // FormShow hides it (true - the bar is still shown)
+    openProgress : boolean;
     // plany tygodni utworzone przez ostatnie calendarToHTML (TWeekPlanButtons.fileBase / createdWeeks); '' - brak
     lastWeekPlanBase, lastWeekPlanWeeks : string;
     function getPageTitle : string;
@@ -629,6 +632,7 @@ begin
       GList.Items.Objects[GList.Count-1] := pointer(QWork.Fields[1].AsInteger);
       QWork.Next;
      End;
+     progressSet(60, 'Wczytywanie listy wyk³adowców');
 
      OpenSQL('SELECT DISTINCT '+sql_LECNAME+' LEC_NAME, LEC.ID, TITLE, LAST_NAME, FIRST_NAME ' +
             'FROM LEC_CLA, LECTURERS LEC '+
@@ -643,6 +647,7 @@ begin
       LList.Items.Objects[LList.Count-1] := pointer(QWork.Fields[1].AsInteger);
       QWork.Next;
      End;
+     progressSet(80, 'Wczytywanie listy sal');
 
      OpenSQL('SELECT DISTINCT '+sql_ResCat0NAME+'  ROM_NAME, ROM.ID ' +
             'FROM ROM_CLA, ROOMS ROM '+
@@ -718,6 +723,7 @@ begin
    LL.Caption := profileObjectNameLs.Text;
   end;
 
+  progressSet(20, 'Przygotowanie okna'); // 2026-12: opening the window - FMain.GenerateWWW (without it - nothing)
   GroupsClick   (nil);
   ResourcesClick(nil);
   LecturersClick(nil);
@@ -744,7 +750,9 @@ begin
   //uFModuleFilter.GetSQLAndNotes( GROSettings.Strings, FBrowseGROUPS.AvailColumnsWhereClause.Strings, 'DEFAULT');
   //GROfilerSettings_dsp.Text := GROSettings.Strings.Values['Notes.Category:DEFAULT'];
   formPrepared := true;
+  progressSet(40, 'Wczytywanie listy grup');
   currentPeriodChange(self);
+  progressSet(95);
 
 
   if FileExists(UUtilityParent.StringsPATH + extractFileName(Application.ExeName) + '.FWWWGenerator.xslt.ini') then
@@ -757,6 +765,10 @@ begin
   //if FileExists(UUtilityParent.StringsPATH + extractFileName(Application.ExeName) + '.FWWWGenerator.ini') then
   //   UutilityParent.LoadFromIni (UUtilityParent.StringsPATH + extractFileName(Application.ExeName) + '.FWWWGenerator.ini','main',[xslt, css]);
 
+  if openProgress then begin
+    openProgress := false;
+    progressEnd;
+  end;
 end;
 
 procedure setAll( L : TCheckListBox; v : boolean);
@@ -2526,7 +2538,7 @@ var ColoringIndex    : shortString;
       for t := 0 to LList.Count - 1 do if lecturers.Checked and LList.Checked[t] then inc(progressTotal);
       for t := 0 to RList.Count - 1 do if Resources.Checked and RList.Checked[t] then inc(progressTotal, iif(GenQRCodes.Checked, 2, 1));
       FProgress.ProgressBar.Position := 0;
-      FProgress.Show;
+      FProgress.ShowInfo('Tworzenie witryny www');
       FProgress.Refresh;
       lastWeekPlanBase  := '';
       lastWeekPlanWeeks := '';
@@ -3178,8 +3190,9 @@ procedure TFWWWGenerator.progressStep;
 begin
   inc(progressDone);
   if progressTotal <= 0 then exit;
-  FProgress.ProgressBar.Position := round(progressDone * FProgress.ProgressBar.Max / progressTotal);
   if not FProgress.Visible then FProgress.Show;
+  FProgress.ProgressBar.Info := 'Tworzenie witryny www: ' + IntToStr(progressDone) + ' z ' + IntToStr(progressTotal);
+  FProgress.ProgressBar.Position := round(progressDone * FProgress.ProgressBar.Max / progressTotal);
   FProgress.Refresh;
 end;
 

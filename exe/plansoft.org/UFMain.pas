@@ -423,7 +423,7 @@ type
     BitBtnFORM: TSpeedButton;
     BClearSx: TBitBtn;
     BClearF: TBitBtn;
-    BitBtnCLEARROLE: TSpeedButton;
+    BitBtnCLEARROLE: TBitBtn;
     BSelectComb: TSpeedButton;
     Listazajchistoriazmian1: TMenuItem;
     Wydrukiwukadzietygodnia1: TMenuItem;
@@ -1002,6 +1002,7 @@ type
     procedure GridWndProc(var Message: Messages.TMessage);
     procedure freezeGridPaint;
     procedure embedRorButtons;
+    procedure roleClearSync;
     procedure layoutSearchMenu;
     procedure compactSearchMenu;
     procedure rotateClick(Sender: TObject);
@@ -2377,7 +2378,7 @@ procedure TFMain.RefreshGrid;
   CONROLE_VALUE.Visible  := (TabViewType.TabIndex <4) or (TabViewType.TabIndex=5);
   LCONROLE_VALUE.Visible  := (TabViewType.TabIndex <4) or (TabViewType.TabIndex=5);
   GoToDate.Visible  := (TabViewType.TabIndex <4) or (TabViewType.TabIndex=5);
-  BitBtnCLEARROLE.Visible := not isBlank(conRole.Text) and ((TabViewType.TabIndex <4) or (TabViewType.TabIndex=5));
+  roleClearSync;
   // "Gdzie mogê przenieœæ zajêcie?" i preferowane terminy - jak w menu podrêcznym (FToolWindow)
   Shape10a.Visible := v;
   bSeeAvailable.Visible := v;
@@ -3848,7 +3849,7 @@ begin
            addSyncDaysToBatch;
          end;
 
-      FProgress.Show;
+      FProgress.ShowInfo('Wstawianie zajêæ');
       currentCnt := 0;
       if weekObjectFromColumn then begin
         // obiekty w kolumnach: wszystkie kolumny pokazuj¹ ten sam termin - jedno zajêcie na wiersz
@@ -4328,7 +4329,7 @@ begin
    syncAborted := false;
    autoSaverWasEnabled := weekSyncBatchBegin;
    try
-   FProgress.Show;
+   FProgress.ShowInfo('Usuwanie zajêæ');
    cntTotal :=  (Selection.Bottom-Selection.Top+1)*(Selection.Right-Selection.Left+1);;
    cntCurrent := 0;
    For xp:=Selection.Left To Selection.Right Do
@@ -5038,6 +5039,26 @@ var loginBarOn : boolean = false;
 //the first call shows the bar; the next ones: the time from the previous call is the time of the step aStep
 procedure loginStep(const aStep : string; aPos : integer);
 var t : cardinal;
+  //2026-12: the text in the bar - the next step (aStep is the step just finished)
+  function nextStep : string;
+  begin
+    if aStep = 'start'                 then result := '³¹czenie z baz¹ danych' else
+    if aStep = 'po³¹czenie'            then result := 'przygotowanie sesji' else
+    if aStep = 'sesja'                 then result := 'wczytywanie konfiguracji' else
+    if aStep = 'konfiguracja'          then result := 'sprawdzanie uprawnieñ' else
+    if aStep = 'uprawnienia'           then result := 'sprawdzanie struktury bazy danych' else
+    if aStep = 'aktualizacje bazy'     then result := 'wczytywanie ustawieñ planisty' else
+    if aStep = 'planista'              then result := 'budowanie menu' else
+    if aStep = 'menu'                  then result := 'wczytywanie s³owników' else
+    if aStep = 's³owniki'              then result := 'wczytywanie komunikatów' else
+    if aStep = 'komunikaty'            then result := 'wczytywanie pulpitu' else
+    if aStep = 'pulpit'                then result := 'wczytywanie uk³adu komórek' else
+    if aStep = 'uk³ad komórek'         then result := 'koñczenie logowania' else
+    if aStep = 'zakoñczenie logowania' then result := 'sprawdzanie wersji programu' else
+    if aStep = 'wersja programu'       then result := 'wczytywanie rozk³adu zajêæ' else
+                                            result := 'uruchamianie programu';
+    result := 'Logowanie: ' + result;
+  end;
 begin
   t := GetTickCount;
   if not loginBarOn then begin
@@ -5045,11 +5066,11 @@ begin
     loginTick0 := t;
     loginTickPrev := t;
     loginTimes := '';
-    progressBegin(aPos);
+    progressBegin(aPos, nextStep);
   end else begin
     loginTimes := loginTimes + aStep + ' ' + IntToStr(t - loginTickPrev) + ' ms; ';
     loginTickPrev := t;
-    progressSet(aPos);
+    progressSet(aPos, nextStep);
   end;
 end;
 
@@ -6012,14 +6033,23 @@ end;
 procedure TFMain.GenerateWWW(pgentype : integer);
 Begin
  dmodule.CommitTrans;
- FWWWGenerator := TFWWWGenerator.Create(Application);
- FWWWGenerator.currentPeriod.Text := conPeriod.Text;
- //2026-11: website: a week chosen in the main window - its semester (the parent period)
- if (pgentype = 0) and not isBlank(conPeriod.Text) then
-   FWWWGenerator.currentPeriod.Text := NVL(DModule.SingleValue('select sub_period_parent from periods where id = '+conPeriod.Text), conPeriod.Text);
- FWWWGenerator.genType.ItemIndex := pgenType;
- FWWWGenerator.ShowModal;
- FWWWGenerator.Free;
+ //2026-12: FProgress while the window is opened (the lists of the period take a few seconds) - FormShow hides it
+ progressBegin(5, 'Otwieranie okna Tworzenie witryny www');
+ FWWWGenerator := nil;
+ try
+   FWWWGenerator := TFWWWGenerator.Create(Application);
+   FWWWGenerator.openProgress := true;
+   progressSet(10);
+   FWWWGenerator.currentPeriod.Text := conPeriod.Text;
+   //2026-11: website: a week chosen in the main window - its semester (the parent period)
+   if (pgentype = 0) and not isBlank(conPeriod.Text) then
+     FWWWGenerator.currentPeriod.Text := NVL(DModule.SingleValue('select sub_period_parent from periods where id = '+conPeriod.Text), conPeriod.Text);
+   FWWWGenerator.genType.ItemIndex := pgenType;
+   FWWWGenerator.ShowModal;
+ finally
+   if (FWWWGenerator = nil) or FWWWGenerator.openProgress then progressEnd; // an error before the end of FormShow
+   FWWWGenerator.Free;
+ end;
 End;
 
 
@@ -6230,7 +6260,7 @@ begin
    end;
 
   loginStep('wersja programu', 90);
-  BitBtnCLEARROLE.Visible := not isBlank(conRole.Text) and ((TabViewType.TabIndex <4) or (TabViewType.TabIndex=5));
+  roleClearSync;
 
    Self.Menu := MM;
 
@@ -6678,8 +6708,8 @@ end;
 procedure TFMain.conRoleChange(Sender: TObject);
 begin
   If CanShow Then Begin
+   roleClearSync;
    if isBlank(conRole.Text) then begin conRole_value.Text := ''; exit; end;
-   BitBtnCLEARROLE.Visible := not isBlank(conRole.Text) and ((TabViewType.TabIndex <4) or (TabViewType.TabIndex=5));
    DModule.RefreshLookupEdit(Self, TControl(Sender).Name,'NAME','PLANNERS','');
    setUserOrRoleId;
   End;
@@ -7543,7 +7573,7 @@ begin
 
   autoSaverWasEnabled := weekSyncBatchBegin;
   try
-  FProgress.Show;
+  FProgress.ShowInfo(iif(operation = clMove, 'Przenoszenie zajêæ', iif(operation = clCopy, 'Kopiowanie zajêæ', 'Zmiana zaznaczonych zajêæ')));
   cellsTotal := abs(xend-xstart)*abs(yend-ystart);
 
   repeat
@@ -7958,14 +7988,25 @@ procedure TFMain.embedRorButtons;
   end;
 begin
   // wywo³anie z OnChange pól w trakcie wczytywania formularza - kontrolki mog¹ jeszcze nie istnieæ
-  if (csLoading in ComponentState) or (CONPERIOD_VALUE = nil) or (conResCat1_value = nil) or (BClearF = nil) then exit;
+  if (csLoading in ComponentState) or (CONPERIOD_VALUE = nil) or (conResCat1_value = nil) or (BClearF = nil) or (BitBtnCLEARROLE = nil) then exit;
   embed(CONLECTURER_value, [ShowFreeTermsL,       rorL,       selectl,       rotate(CONLECTURER_value, CONLECTURER)]);
   embed(CONGROUP_value,    [ShowFreeTermsG,       rorG,       selectg,       rotate(CONGROUP_value,    CONGROUP)]);
   embed(conResCat0_value,  [ShowFreeTermsR,       rorR,       selectr,       rotate(conResCat0_value,  conResCat0)]);
   embed(conResCat1_value,  [ShowFreeTermsResCat1, rorResCat1, selectResCat1, rotate(conResCat1_value,  conResCat1)]);
   embed(CONSUBJECT_value,  [BClearSx, DrawSuppressionS]);
   embed(CONFORM_VALUE,     [BClearF,  DrawSuppressionF]);
+  embed(CONROLE_VALUE,     [BitBtnCLEARROLE]);
   if Assigned(FSettings) then layoutPeriodButtons;
+end;
+
+// 2026-12: "Wyczyœæ autoryzacjê" (X) wewn¹trz pola Autoryzacja - widoczny, gdy autoryzacja jest wybrana.
+// Dawniej TSpeedButton obok pola: po poszerzeniu pola znalaz³ siê pod nim (kontrolka graficzna jest zawsze
+// rysowana pod polem edycyjnym), wiêc znikn¹³.
+procedure TFMain.roleClearSync;
+begin
+  if BitBtnCLEARROLE = nil then exit;
+  BitBtnCLEARROLE.Visible := not isBlank(conRole.Text) and ((TabViewType.TabIndex <4) or (TabViewType.TabIndex=5));
+  embedRorButtons;
 end;
 
 // "Rotuj" wewn¹trz pola - to samo co podwójne klikniêcie pola
@@ -9325,7 +9366,7 @@ procedure TFMain.BitBtnCLEARROLEClick(Sender: TObject);
 begin
   conRole.Text := '';
   conRoleChange(nil);
-  TEdit(Sender).hide;
+  roleClearSync;
   setUserOrRoleId;
 end;
 
@@ -10409,8 +10450,7 @@ begin
  CONPERIOD_VALUE.Parent          := parentPanel;
  BitBtnPER.Parent                := parentPanel;
  LCONROLE_VALUE.Parent           := parentPanel;
- CONROLE_VALUE.Parent            := parentPanel;
- BitBtnCLEARROLE.Parent          := parentPanel;
+ CONROLE_VALUE.Parent            := parentPanel; // BitBtnCLEARROLE - inside the field (embedRorButtons)
 
  embedRorButtons; // pole okresu zmieni³o rodzica - przyciski w polu i margines od nowa
  LeftPanel.Invalidate;
@@ -10525,7 +10565,8 @@ procedure TFMain.plan2TreeModeSync;
 var i : integer;
     mi : TMenuItem;
 begin
-  //2026-11: Raporty i publikowanie | Sugestie: mniej okienek grup (spl_pkg.gap_suggestions) - with Plan2 (spl_pkg)
+  //2026-11: Raporty i publikowanie | Sugestie: mniej okienek grup (spl_pkg.gap_suggestions) - always (only the classes
+  //are used, not the study plan; a database without spl_pkg - a message on click)
   mi := TMenuItem(FindComponent('mmGapSuggestions'));
   if mi = nil then begin
     mi := TMenuItem.Create(self);
@@ -10534,7 +10575,7 @@ begin
     mi.OnClick := mmGapSuggestionsClick;
     Narzdzia2.Insert(1, mi);
   end;
-  mi.Visible := FProgramSettings.Plan2Enabled.Checked;
+  mi.Visible := true;
   //2026-11: Edycja | Uzupe³nij tematy zajêæ (USubTopics) - always
   if FindComponent('mmTopicsFill') = nil then begin
     mi := TMenuItem.Create(self);
@@ -11390,11 +11431,11 @@ begin
   moves.Clear;
   nSug := 0;
   Screen.Cursor := crHourGlass;
-  progressBegin(10);
+  progressBegin(10, 'Sugestie: analiza okienek grup');
   try
     len := StrToIntDef(DModule.SingleValue('select spl_pkg.gap_suggestions_prepare('+perId+', '+
              iif(groIds = '', 'null', ''''+groIds+'''')+') from dual'), 0);
-    progressSet(70);
+    progressSet(70, 'Sugestie: tworzenie raportu');
     html := readChunks(len);
     progressSet(85);
     with TStringList.Create do try Text := UTF8Encode(html); SaveToFile(fileName); finally Free; end;
@@ -11510,7 +11551,7 @@ begin
   suppressedDeleteClassOwners := '';
   raiseException := true;
   Screen.Cursor := crHourGlass;
-  progressBegin(0);
+  progressBegin(0, 'Sugestie: przenoszenie zajêæ');
   try
     i := 0;
     while i < moves.Count do begin
@@ -11564,6 +11605,7 @@ var perId : string;
     dlg : TGapSugDlg;
 begin
   if isBlank(conPeriod.Text) then begin SError('Wybierz okres'); exit; end;
+  if not DbObjectsReady('SPL_PKG') then exit;
   perId := NVL(DModule.SingleValue('select sub_period_parent from periods where id = '+conPeriod.Text), conPeriod.Text);
   dlg := TGapSugDlg.CreateDlg(self, perId, iif(TabViewType.TabIndex = 1, Trim(ConGroup.Text), ''));
   try
@@ -11579,12 +11621,13 @@ procedure TFMain.mmTopicsFillClick(Sender: TObject);
 var perId : string;
 begin
   if isBlank(conPeriod.Text) then begin SError('Wybierz okres'); exit; end;
+  if not DbObjectsReady('SPL_PKG,SUB_TOPICS') then exit;
   perId := NVL(DModule.SingleValue('select sub_period_parent from periods where id = '+conPeriod.Text), conPeriod.Text);
   SubTopicsFill(perId, iif(TabViewType.TabIndex = 1, Trim(ConGroup.Text), ''));
 end;
 
-//the toolbar buttons after SpeedButton5: "Sugestie: mniej okienek grup" - only with Plan2 and the timetable of groups
-//(aTab = 1); "Uzupe³nij tematy zajêæ" - with a timetable shown (aTab >= 0); BUndo and BCloseApp after them
+//the toolbar buttons after SpeedButton5: "Sugestie: mniej okienek grup" - with the timetable of groups (aTab = 1;
+//2026-12: not only with Plan2 - the report uses the classes only); "Uzupe³nij tematy zajêæ" - with a timetable shown (aTab >= 0); BUndo and BCloseApp after them
 procedure TFMain.gapSugButtonSync(aTab : integer);
 var btn, btnT : TSpeedButton;
     x : integer;
@@ -11642,7 +11685,7 @@ begin
     btn.OnClick  := mmGapSuggestionsClick;
     drawGlyph(btn.Glyph);
   end;
-  btn.Visible := Assigned(FProgramSettings) and FProgramSettings.Plan2Enabled.Checked and (aTab = 1);
+  btn.Visible := aTab = 1;
   btnT := TSpeedButton(FindComponent('BTopicsFill'));
   if btnT = nil then begin
     btnT := TSpeedButton.Create(self);
@@ -11987,6 +12030,7 @@ Begin
         //copytoclipboard(  sqlString); SError('debug');
     end;
 
+    progressSet(60); //2026-12: TreeModeChange shows the bar (without it - nothing)
     with fastQuery do begin
         first;
         while not fastQuery.Eof do begin
@@ -12014,11 +12058,12 @@ Begin
   //Str(durationInSeconds:1:2,durationDsp);
   //SError( durationDsp );
 
+  //2026-12: no message - a slow panel (> 2 s) is refreshed silently not more often than every 2 minutes;
+  //the panel shown last is always remembered (before: A (slow) -> B -> A within 2 minutes kept the list of B)
+  SetSystemParam('Tree:LastRefreshPanel',panelName);
   if durationInSeconds>2 then begin
-      SError('Ostatnie odœwie¿enie danych "'+panelName+'" trwa³o d³u¿ej ni¿ 2 sekundy.'+cr+' W celu zwiêkszenia komfortu pracy odœwie¿anie panelu bêdzie wykonywane nie czêsciej ni¿ co dwie minuty', showMonthly);
       SetSystemParam('Tree:DelayedRefFlag:'+panelName,'Y');
       SetSystemParam('Tree:LastRefreshTime:'+panelName,DateTimeToStr(endDate));
-      SetSystemParam('Tree:LastRefreshPanel',panelName);
   end else SetSystemParam('Tree:DelayedRefFlag:'+panelName,'N');
 End;
 
@@ -12035,11 +12080,20 @@ begin
 end;
 
 procedure TFMain.TreeModeChange(Sender: TObject);
+var bar : boolean;
 begin
- if (not plan2Active) and Assigned(plan2Sel) and (plan2Sel.Id <> '') then plan2SelectInfo(nil); //2026-11: Plan2
- plan2FitPanel; //2026-11: "Plan studiów" - a wider left panel and a higher list
- refreshRecentlyUsed('');
- TreeModeCleanup.Visible := TreeMode.ItemIndex<=2;
+ //2026-12: the progress bar - "Najwiêcej zajêæ", "Plan studiów" etc. take a few seconds in a large database
+ bar := TreeMode.ItemIndex > 0;
+ if bar then progressBegin(10, 'Wczytywanie: ' + TreeMode.Text);
+ try
+   if (not plan2Active) and Assigned(plan2Sel) and (plan2Sel.Id <> '') then plan2SelectInfo(nil); //2026-11: Plan2
+   plan2FitPanel; //2026-11: "Plan studiów" - a wider left panel and a higher list
+   progressSet(20);
+   refreshRecentlyUsed('');
+   TreeModeCleanup.Visible := TreeMode.ItemIndex<=2;
+ finally
+   if bar then progressEnd;
+ end;
 end;
 
 procedure TFMain.SearchMenu1Click(Sender: TObject);

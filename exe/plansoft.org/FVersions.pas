@@ -94,7 +94,7 @@ end;
 procedure TFVersion.RunClick(Sender: TObject);
 begin
 try
-  FProgress.Show;
+  FProgress.ShowInfo('Tworzenie wersji rozk³adu zajêæ');
   FProgress.ProgressBar.Position :=  50;
   FProgress.Refresh;
   with dmodule.QWork do begin
@@ -151,7 +151,7 @@ procedure TFVersion.BitBtn4Click(Sender: TObject);
 var id : shortString;
 begin
 try
-  FProgress.Show;
+  FProgress.ShowInfo('Przywracanie wersji rozk³adu zajêæ');
   FProgress.ProgressBar.Position :=  50;
   FProgress.Refresh;
   with dmodule.QWork do begin
@@ -205,7 +205,7 @@ end;
 procedure TFVersion.BitBtn5Click(Sender: TObject);
 begin
 try
-  FProgress.Show;
+  FProgress.ShowInfo('Usuwanie wersji rozk³adu zajêæ');
   FProgress.ProgressBar.Position :=  50;
   FProgress.Refresh;
   with dmodule.QWork do begin

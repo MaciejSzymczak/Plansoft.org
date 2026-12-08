@@ -447,7 +447,7 @@ begin
   keyValue := '';
   If LookupWindow(True, DModule.ADOConnection, 'GROUPS GRO, GRO_PLA','GRO.ID','abbreviation','Nazwa','abbreviation','GRO_PLA.GRO_ID = GRO.ID AND PLA_ID = '+FMain.getUserOrRoleID,'',KeyValues,'500,100') = mrOK Then Begin
 
-   FProgress.Show;
+   FProgress.ShowInfo('Sprawdzanie konfliktów zajêæ grup');
    maxt := wordCount(KeyValues, [',']);
    for t := 1 to maxt do begin
      KeyValue := extractWord(t,KeyValues, [',']);
@@ -466,7 +466,7 @@ begin
    end;
    FProgress.Hide;
 
-   FProgress.Show;
+   FProgress.ShowInfo('Zapisywanie relacji grup nadrzêdnych i podrzêdnych');
    maxt := wordCount(KeyValues, [',']);
    for t := 1 to maxt do begin
    FProgress.ProgressBar.Position :=  round(t *  FProgress.ProgressBar.Max / maxT);
@@ -863,7 +863,7 @@ begin
    if (question('Czy wykluczona grupa ma byæ drukowana na rozk³adzie?') = id_yes) then  print_exclusion := '+';
 
 
-   FProgress.Show;
+   FProgress.ShowInfo('Dodawanie wykluczenia grup');
    maxt := wordCount(KeyValues, [',']);
    for t := 1 to maxt do begin
      FProgress.ProgressBar.Position :=  round(t *  FProgress.ProgressBar.Max / maxT);

@@ -169,7 +169,7 @@ procedure TFUSOS.interfaceDictonariesFromUSOS;
 begin
 if not roleProvided then exit;
 
-FProgress.Show;
+FProgress.ShowInfo('USOS: pobieranie s³owników');
 FProgress.ProgressBar.Position :=  50;
 FProgress.Refresh;
 
@@ -199,7 +199,7 @@ function TFUSOS.interfaceLecturersToUSOS(palways_flag : string) : boolean;
 begin
   result := false;
   if not roleProvided then exit;
-  FProgress.Show;
+  FProgress.ShowInfo('USOS: wysy³anie prowadz¹cych');
   FProgress.ProgressBar.Position :=  30;
   FProgress.Refresh;
 
@@ -222,7 +222,7 @@ end;
 procedure TFUSOS.interfacePlanFromUSOS;
 begin
   if not roleProvided then exit;
-  FProgress.Show;
+  FProgress.ShowInfo('USOS: pobieranie planu');
   FProgress.ProgressBar.Position :=  50;
   FProgress.Refresh;
 
@@ -252,7 +252,7 @@ end;
 procedure TFUSOS.interfaceScheduleToUSOS;
 begin
 if not roleProvided then exit;
-FProgress.Show;
+FProgress.ShowInfo('USOS: wysy³anie rozk³adu zajêæ');
 FProgress.ProgressBar.Position :=  70;
 FProgress.Refresh;
 
@@ -355,7 +355,7 @@ Var activeTab : integer;
     DateFrom : string;
     DateTo : string;
 begin
-  FProgress.Show;
+  FProgress.ShowInfo('USOS: wczytywanie danych');
   FProgress.ProgressBar.Position :=  50;
   FProgress.Refresh;
 

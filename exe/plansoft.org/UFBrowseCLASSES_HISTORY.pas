@@ -701,7 +701,7 @@ Var tgrid   : integer;
 begin
 
   dmodule.CommitTrans;
-  FProgress.Show;
+  FProgress.ShowInfo('Cofanie zaznaczonych zmian');
   raiseException := true;
   quickInsertMode := true;
 

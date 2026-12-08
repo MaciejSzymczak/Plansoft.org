@@ -15,7 +15,7 @@
   4. Errors: "already exists" kinds of errors (ORA-00955, ORA-01430 ...) are warnings, other errors stop the update;
      the VERSION row of a script which failed is removed - the next run starts from that script again.
   5. At the end: compiles the invalid objects of the schema and reports objects invalid after the update which were
-     valid before. Everything is written to the log (logs\Aktualizacja_<date>.txt next to this script).
+     valid before. Everything is written to the log (logs\Update_<date>.txt next to this script).
 
   Databases older than the last script before -Cutoff (default 2026.01.01) must be updated by hand first.
 
@@ -41,14 +41,14 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if (-not $Database) {
-  $Database = Read-Host 'Baza danych (Enter = localhost:1521/XEPDB1)'
+  $Database = Read-Host 'Database (Enter = localhost:1521/XEPDB1)'
   if (-not $Database) { $Database = 'localhost:1521/XEPDB1' }
 }
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $LogDir) { $LogDir = Join-Path $scriptDir 'logs' }
 $stamp   = Get-Date -Format 'yyyyMMdd_HHmmss'
-$workDir = Join-Path $LogDir ('Aktualizacja_' + $stamp)
-$logFile = Join-Path $LogDir ('Aktualizacja_' + $stamp + '.txt')
+$workDir = Join-Path $LogDir ('Update_' + $stamp)
+$logFile = Join-Path $LogDir ('Update_' + $stamp + '.txt')
 New-Item -ItemType Directory -Force -Path $workDir | Out-Null
 $updDir = Join-Path $workDir 'updates'
 $script:runDir = $updDir
@@ -82,7 +82,7 @@ function Get-Plain([System.Security.SecureString] $s) {
 }
 
 function Find-SqlPlus {
-  if ($SqlPlus) { if (Test-Path $SqlPlus) { return $SqlPlus } else { Stop-Update ('Nie znaleziono SQL*Plus: ' + $SqlPlus) } }
+  if ($SqlPlus) { if (Test-Path $SqlPlus) { return $SqlPlus } else { Stop-Update ('SQL*Plus not found: ' + $SqlPlus) } }
   $c = Get-Command sqlplus.exe -ErrorAction SilentlyContinue
   if ($c) { return $c.Source }
   foreach ($pattern in @('C:\app\*\product\*\*\bin\sqlplus.exe', 'C:\oraclexe\app\oracle\product\*\server\bin\sqlplus.exe',
@@ -90,7 +90,7 @@ function Find-SqlPlus {
     $f = Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($f) { return $f.FullName }
   }
-  Stop-Update 'Nie znaleziono programu SQL*Plus (sqlplus.exe). Podaj go parametrem -SqlPlus "<ścieżka>\sqlplus.exe".'
+  Stop-Update 'SQL*Plus (sqlplus.exe) not found. Give its path with the parameter -SqlPlus "<folder>\sqlplus.exe".'
 }
 
 $script:passwords = @{}
@@ -100,7 +100,7 @@ function Get-Password([string] $user) {
     $sec = $null
     if ($key -eq 'SYS' -and $SysPassword) { $sec = $SysPassword }
     elseif ($key -ne 'SYS' -and $OwnerPassword) { $sec = $OwnerPassword }
-    else { $sec = Read-Host -AsSecureString ('Hasło użytkownika ' + $key + ' (baza ' + $Database + ')') }
+    else { $sec = Read-Host -AsSecureString ('Password of the user ' + $key + ' (database ' + $Database + ')') }
     $script:passwords[$key] = Get-Plain $sec
   }
   return $script:passwords[$key]
@@ -141,7 +141,7 @@ function Invoke-SqlPlus([string] $user, [string] $commands) {
   if ($out -notmatch '##CONNECTED') {
     $first = ($out -split "`n" | Where-Object { $_ -match 'ORA-|SP2-|ERROR' } | Select-Object -First 3) -join ' '
     if ($out -match 'ORA-01017') { $script:passwords.Remove($user.ToUpper()) }
-    Stop-Update ('Nie można połączyć się z bazą jako ' + $user.ToUpper() + ': ' + $first)
+    Stop-Update ('Cannot connect to the database as ' + $user.ToUpper() + ': ' + $first)
   }
   return $out
 }
@@ -152,17 +152,17 @@ function Get-QueryLines([string] $user, [string] $sql) {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-Write-Log ('Aktualizacja bazy danych Plansoft.org - ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ', komputer ' + $env:COMPUTERNAME + ', użytkownik Windows ' + $env:USERNAME)
-Write-Log ('Baza: ' + $Database + ', schemat: ' + $Owner + ', źródło skryptów: ' + $(if ($Source -eq 'GitHub') { 'GitHub ' + $Repository + ' (' + $Branch + ')' } else { $Source }) + $(if ($WhatIf) { ', TRYB PODGLĄDU (bez zmian)' } else { '' }))
+Write-Log ('Plansoft.org database update - ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ', computer ' + $env:COMPUTERNAME + ', Windows user ' + $env:USERNAME)
+Write-Log ('Database: ' + $Database + ', schema: ' + $Owner + ', scripts from: ' + $(if ($Source -eq 'GitHub') { 'GitHub ' + $Repository + ' (' + $Branch + ')' } else { $Source }) + $(if ($WhatIf) { ', PREVIEW MODE (no changes)' } else { '' }))
 $script:sqlplusExe = Find-SqlPlus
 Write-Log ('SQL*Plus: ' + $script:sqlplusExe)
 
 # the version of the database
 $installed = @(Get-QueryLines $Owner "SELECT '##V ' || substr(name, 9, 10) FROM system_parameters WHERE name LIKE 'VERSION %' ORDER BY 1;" |
                ForEach-Object { $_.Substring(4).Trim() } | Where-Object { $_ -match '^\d{4}\.\d{2}\.\d{2}$' })
-if ($installed.Count -eq 0) { Stop-Update 'W bazie nie ma informacji o wersji (system_parameters: VERSION ...). Aktualizację trzeba wykonać ręcznie.' }
+if ($installed.Count -eq 0) { Stop-Update 'The database has no version information (system_parameters: VERSION ...). Update it manually.' }
 $current = ($installed | Sort-Object | Select-Object -Last 1)
-Write-Log ('Wersja bazy danych: ' + $current)
+Write-Log ('Database version: ' + $current)
 
 # the scripts
 $pkgDir = Join-Path $updDir 'Packages'
@@ -185,10 +185,10 @@ if ($Source -eq 'GitHub') {
   try {
     $list = Invoke-RestMethod -Uri ($api + '?ref=' + $Branch) -Headers $headers
     $plist = Invoke-RestMethod -Uri ($api + '/Packages?ref=' + $Branch) -Headers $headers
-  } catch { Stop-Update ('Nie można pobrać listy skryptów z GitHub: ' + $_.Exception.Message) }
+  } catch { Stop-Update ('Cannot get the list of scripts from GitHub: ' + $_.Exception.Message) }
   $names = @($list | Where-Object { $_.type -eq 'file' -and $_.name -match $datedRx } | ForEach-Object { $_.name })
 } else {
-  if (-not (Test-Path (Join-Path $Source 'Packages'))) { Stop-Update ('Folder ' + $Source + ' nie zawiera skryptów aktualizacji (brak podfolderu Packages).') }
+  if (-not (Test-Path (Join-Path $Source 'Packages'))) { Stop-Update ('The folder ' + $Source + ' does not contain update scripts (no subfolder Packages).') }
   $names = @(Get-ChildItem -Path $Source -File | Where-Object { $_.Name -match $datedRx } | ForEach-Object { $_.Name })
 }
 function Get-Key([string] $name) { return ([regex]::Match($name, $datedRx)).Groups[1].Value }
@@ -196,20 +196,20 @@ $names = @($names | Sort-Object { Get-Key $_ }, { $_ })
 $before = @($names | Where-Object { (Get-Key $_) -lt $Cutoff })
 $baseline = if ($before.Count -gt 0) { Get-Key ($before | Select-Object -Last 1) } else { '' }
 if ($baseline -and $current -lt $baseline) {
-  Stop-Update ('Baza ma wersję ' + $current + '. Automatyczna aktualizacja obsługuje bazy od wersji ' + $baseline +
-               ' (skrypty od ' + $Cutoff + '). Najpierw wykonaj ręcznie skrypty do ' + $baseline + ' włącznie.')
+  Stop-Update ('The database has version ' + $current + '. The automatic update supports databases from version ' + $baseline +
+               ' (scripts from ' + $Cutoff + '). First run the scripts up to ' + $baseline + ' (inclusive) manually.')
 }
 $pending = @($names | Where-Object { (Get-Key $_) -gt $current -and (Get-Key $_) -ge $Cutoff })
 $skippedOld = @($names | Where-Object { (Get-Key $_) -ge $Cutoff -and (Get-Key $_) -lt $current -and $installed -notcontains (Get-Key $_) })
 if ($skippedOld.Count -gt 0) {
-  Write-Log ('Informacja: skrypty starsze niż wersja bazy, bez wpisu VERSION (pomijane, np. moduły nieużywane u klienta): ' + ($skippedOld -join ', '))
+  Write-Log ('Info: scripts older than the database version, without a VERSION row (skipped, e.g. modules not used by the client): ' + ($skippedOld -join ', '))
 }
 if ($pending.Count -eq 0) {
-  Write-Log ('Baza danych jest aktualna (wersja ' + $current + ').') 'Green'
+  Write-Log ('The database is up to date (version ' + $current + ').') 'Green'
   Write-Log ('Log: ' + $logFile)
   exit 0
 }
-Write-Log ('Do wykonania: ' + $pending.Count + ' skrypt(ów): ' + ($pending -join ', '))
+Write-Log ('To run: ' + $pending.Count + ' script(s): ' + ($pending -join ', '))
 
 # download / copy: the scripts to run and all the packages
 try {
@@ -232,10 +232,10 @@ try {
       Save-Normalized ([System.IO.File]::ReadAllBytes($f.FullName)) (Join-Path $pkgDir $f.Name) $true
     }
   }
-} catch { Stop-Update ('Nie można pobrać skryptów: ' + $_.Exception.Message) }
+} catch { Stop-Update ('Cannot download the scripts: ' + $_.Exception.Message) }
 $packages = @{}
 Get-ChildItem -Path $pkgDir -Filter '*.sql' -File | ForEach-Object { $packages[$_.BaseName.ToLower()] = $_.Name }
-Write-Log ('Pobrano skrypty i pakiety (' + $packages.Count + ') do ' + $updDir)
+Write-Log ('Scripts and packages (' + $packages.Count + ') downloaded to ' + $updDir)
 
 # objects of the schema (--#IF_EXISTS) and the invalid ones before the update
 $objects = @{}
@@ -250,11 +250,11 @@ function Split-Script([string] $name) {
   $buf = New-Object System.Text.StringBuilder
   $skipNext = $false
   foreach ($line in ($text -split "`r?`n")) {
-    if ($skipNext -and $line.Trim() -ne '') { [void]$buf.AppendLine('-- (pominięte: obiekt nie istnieje) ' + $line); $skipNext = $false; continue }
+    if ($skipNext -and $line.Trim() -ne '') { [void]$buf.AppendLine('-- (skipped: the object does not exist) ' + $line); $skipNext = $false; continue }
     $m = [regex]::Match($line, '^\s*--#IF_EXISTS\s+(\w+(?:\s+BODY)?)\s+(\S+)\s*$', 'IgnoreCase')
     if ($m.Success) {
       $key = ($m.Groups[1].Value -replace '\s+', ' ').ToUpper() + '|' + $m.Groups[2].Value.ToUpper()
-      if (-not $objects.ContainsKey($key)) { $skipNext = $true; Write-Log ('  ' + $name + ': pominięto następną linię - brak obiektu ' + $key.Replace('|', ' ') + ' w schemacie (moduł nieużywany)') }
+      if (-not $objects.ContainsKey($key)) { $skipNext = $true; Write-Log ('  ' + $name + ': the next line skipped - no object ' + $key.Replace('|', ' ') + ' in the schema (module not used)') }
       [void]$buf.AppendLine($line); continue
     }
     $m = [regex]::Match($line, '^\s*--#MANUAL\s+(.*)$', 'IgnoreCase')
@@ -269,7 +269,7 @@ function Split-Script([string] $name) {
     $m = [regex]::Match($line, '^\s*\*\*\*\s*install\s+package\s+([\w$#]+)', 'IgnoreCase')
     if ($m.Success) {
       $pk = $m.Groups[1].Value.ToLower()
-      if (-not $packages.ContainsKey($pk)) { throw ('brak pakietu Packages/' + $pk + '.sql') }
+      if (-not $packages.ContainsKey($pk)) { throw ('no package Packages/' + $pk + '.sql') }
       [void]$buf.AppendLine('@@Packages/' + $packages[$pk]); continue
     }
     if ($line -match '^\s*\*\*\*') { [void]$manualSteps.Add($name + ': ' + $line.Trim().TrimStart('*').Trim()); [void]$buf.AppendLine('-- ' + $line); continue }
@@ -284,8 +284,8 @@ if ($WhatIf) {
     $parts = Split-Script $n
     Write-Log ('  ' + $n + ': ' + (($parts | ForEach-Object { $_[0] }) -join ' -> '))
   }
-  foreach ($s in $manualSteps) { Write-Log ('  Do wykonania ręcznie: ' + $s) 'Yellow' }
-  Write-Log 'Tryb podglądu - nic nie zmieniono.' 'Green'
+  foreach ($s in $manualSteps) { Write-Log ('  To do manually: ' + $s) 'Yellow' }
+  Write-Log 'Preview mode - nothing changed.' 'Green'
   Write-Log ('Log: ' + $logFile)
   exit 0
 }
@@ -294,7 +294,7 @@ if ($WhatIf) {
 $ok = 0
 foreach ($n in $pending) {
   $key = Get-Key $n
-  Write-Log ('Skrypt ' + $n + ' ...')
+  Write-Log ('Script ' + $n + ' ...')
   try { $parts = Split-Script $n } catch { Stop-Update ('  ' + $n + ': ' + $_.Exception.Message) }
   Invoke-SqlPlus $Owner ("DELETE FROM system_parameters WHERE name = 'VERSION " + $key + "';`r`nCOMMIT;") | Out-Null
   $errors = New-Object System.Collections.ArrayList
@@ -305,9 +305,9 @@ foreach ($n in $pending) {
     $partName = $n + '.part' + $i + '.sql'
     [System.IO.File]::WriteAllText((Join-Path $updDir $partName), $part[1], $utf8)
     $out = Invoke-SqlPlus $part[0] ("PROMPT ##START`r`n@" + $partName + "`r`nCOMMIT;`r`nPROMPT ##END")
-    Write-LogRaw ('----- ' + $n + ', część ' + $i + ' (' + $part[0] + ') -----')
+    Write-LogRaw ('----- ' + $n + ', part ' + $i + ' (' + $part[0] + ') -----')
     Write-LogRaw $out.TrimEnd()
-    if ($out -notmatch '##END') { [void]$errors.Add('część ' + $i + ': SQL*Plus nie dokończył skryptu') }
+    if ($out -notmatch '##END') { [void]$errors.Add('part ' + $i + ': SQL*Plus did not finish the script') }
     foreach ($l in ($out -split "`r?`n")) {
       $mm = [regex]::Match($l, '\b((?:ORA|SP2)-\d{4,5})\b')
       if (-not $mm.Success) { continue }
@@ -315,19 +315,19 @@ foreach ($n in $pending) {
       if ($code -eq 'ORA-06512') { continue }   # the place of the error - not an error by itself
       if ($benign -contains $code) { [void]$warnings.Add($l.Trim()) } else { [void]$errors.Add($l.Trim()) }
     }
-    foreach ($l in ($out -split "`r?`n" | Where-Object { $_ -match 'created with compilation errors' })) { [void]$warnings.Add($l.Trim() + ' (sprawdzane na końcu)') }
+    foreach ($l in ($out -split "`r?`n" | Where-Object { $_ -match 'created with compilation errors' })) { [void]$warnings.Add($l.Trim() + ' (checked at the end)') }
   }
-  foreach ($w in $warnings) { Write-Log ('  ostrzeżenie: ' + $w) 'Yellow' }
+  foreach ($w in $warnings) { Write-Log ('  warning: ' + $w) 'Yellow' }
   if ($errors.Count -gt 0) {
-    foreach ($e in ($errors | Select-Object -First 15)) { Write-Log ('  BŁĄD: ' + $e) 'Red' }
+    foreach ($e in ($errors | Select-Object -First 15)) { Write-Log ('  ERROR: ' + $e) 'Red' }
     Invoke-SqlPlus $Owner ("DELETE FROM system_parameters WHERE name = 'VERSION " + $key + "';`r`nCOMMIT;") | Out-Null
-    Stop-Update ('Skrypt ' + $n + ' zakończył się błędem - aktualizacja przerwana (wykonano ' + $ok + ' z ' + $pending.Count +
-                 '). Wersja ' + $key + ' nie została zapisana: po usunięciu przyczyny uruchom aktualizację ponownie - zacznie od tego skryptu.')
+    Stop-Update ('Script ' + $n + ' failed - the update stopped (done ' + $ok + ' of ' + $pending.Count +
+                 '). Version ' + $key + ' was not saved: remove the cause and run the update again - it starts from this script.')
   }
   Invoke-SqlPlus $Owner ("MERGE INTO system_parameters s USING (SELECT 'VERSION " + $key + "' name FROM dual) v ON (s.name = v.name)`r`n" +
                          "WHEN NOT MATCHED THEN INSERT (name, value) VALUES (v.name, 'INSTALLED');`r`nCOMMIT;") | Out-Null
   $ok++
-  Write-Log ('  OK - wersja ' + $key + ' zapisana' + $(if ($warnings.Count -gt 0) { ' (ostrzeżenia: ' + $warnings.Count + ')' } else { '' })) 'Green'
+  Write-Log ('  OK - version ' + $key + ' saved' + $(if ($warnings.Count -gt 0) { ' (warnings: ' + $warnings.Count + ')' } else { '' })) 'Green'
 }
 
 # invalid objects: compile, compare with the state before the update
@@ -352,17 +352,17 @@ Invoke-SqlPlus $Owner $recompile | Out-Null
 $invalidAfter = @(Get-QueryLines $Owner "SELECT '##I ' || object_type || ' ' || object_name FROM user_objects WHERE status <> 'VALID' ORDER BY 1;" | ForEach-Object { $_.Substring(4) })
 $newInvalid = @($invalidAfter | Where-Object { $invalidBefore -notcontains $_ })
 $oldInvalid = @($invalidAfter | Where-Object { $invalidBefore -contains $_ })
-if ($oldInvalid.Count -gt 0) { Write-Log ('Obiekty nieprawidłowe już przed aktualizacją (bez zmian): ' + ($oldInvalid -join ', ')) }
+if ($oldInvalid.Count -gt 0) { Write-Log ('Objects invalid already before the update (unchanged): ' + ($oldInvalid -join ', ')) }
 $status = 0
 if ($newInvalid.Count -gt 0) {
   $status = 2
-  Write-Log ('UWAGA: obiekty nieprawidłowe po aktualizacji: ' + ($newInvalid -join ', ')) 'Red'
+  Write-Log ('WARNING: objects invalid after the update: ' + ($newInvalid -join ', ')) 'Red'
   $errs = Get-QueryLines $Owner "SELECT '##E ' || name || ' ' || type || ' ' || line || ': ' || substr(text, 1, 300) FROM user_errors WHERE attribute = 'ERROR' AND rownum <= 30 ORDER BY name, type, sequence;"
   foreach ($e in $errs) { Write-Log ('  ' + $e.Substring(4)) 'Red' }
 }
 $final = (@(Get-QueryLines $Owner "SELECT '##V ' || substr(name, 9, 10) FROM system_parameters WHERE name LIKE 'VERSION %' ORDER BY 1;") | Select-Object -Last 1)
-Write-Log ('Wykonano skryptów: ' + $ok + '. Wersja bazy danych: ' + $current + ' -> ' + $(if ($final) { $final.Substring(4).Trim() } else { '?' })) 'Green'
-foreach ($s in $manualSteps) { Write-Log ('Do wykonania ręcznie: ' + $s) 'Yellow' }
-if ($status -eq 0) { Write-Log 'Aktualizacja zakończona pomyślnie.' 'Green' } else { Write-Log 'Aktualizacja zakończona - sprawdź obiekty nieprawidłowe (powyżej).' 'Red' }
+Write-Log ('Scripts run: ' + $ok + '. Database version: ' + $current + ' -> ' + $(if ($final) { $final.Substring(4).Trim() } else { '?' })) 'Green'
+foreach ($s in $manualSteps) { Write-Log ('To do manually: ' + $s) 'Yellow' }
+if ($status -eq 0) { Write-Log 'Update completed successfully.' 'Green' } else { Write-Log 'Update completed - check the invalid objects (above).' 'Red' }
 Write-Log ('Log: ' + $logFile)
 exit $status

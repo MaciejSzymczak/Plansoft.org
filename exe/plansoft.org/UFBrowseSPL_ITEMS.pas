@@ -1156,7 +1156,7 @@ begin
   for t := 1 to 7 do sDays := sDays + iif(Days[t].Checked and Days[t].Enabled, '+', '-');
   if Pos('+', sDays) = 0 then begin SError('Zaznacz przynajmniej jeden dzieñ tygodnia'); exit; end;
   Screen.Cursor := crHourGlass;
-  progressBegin(50);
+  progressBegin(50, 'Rozplanuj: wyszukiwanie terminów');
   try
     res := dmodule.SingleValue('select spl_pkg.propose('+ItemId+', '''+spreadModes[Spread.ItemIndex]+''', 0, '+
              hourNo(HFrom)+', '+hourNo(HTo)+', '+intToStr(Block.ItemIndex + 1)+', '+
@@ -1259,7 +1259,7 @@ begin
       with Columns.Add do begin Caption := 'Koszt';       Width := 70; Alignment := taRightJustify; end;
     end;
     Screen.Cursor := crHourGlass;
-    progressBegin(0);
+    progressBegin(0, 'Rozplanuj: porównywanie wariantów');
     try
       for t := 0 to Spread.Items.Count - 1 do begin
         progressSet(round(t * 100 / Spread.Items.Count));
@@ -1344,7 +1344,7 @@ begin
   errs := '';
   Screen.Cursor := crHourGlass;
   raiseException := true;
-  progressBegin(0);
+  progressBegin(0, 'Rozplanuj: wstawianie zajêæ');
   try
     for t := 0 to List.Items.Count - 1 do begin
       if not List.Items[t].Checked then continue;

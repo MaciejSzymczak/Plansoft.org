@@ -30,6 +30,7 @@ type
       DataCol: Integer; Column: TColumn; State: TGridDrawState);
   private
     FUsedPercent    : Extended;
+    FHeadroomMB     : Extended;
     FSegmentsLoaded : Boolean;
     Procedure RefreshSummary;
     Procedure LoadSegments;
@@ -73,17 +74,46 @@ begin
   end;
 end;
 
+// Size in MB as "242 MB" or "1,25 GB".
+Function FormatSizeMB(aMB : Extended) : String;
+begin
+  if aMB >= 1024 then Result := FormatFloat('0.00', aMB / 1024) + ' GB'
+                 else Result := FormatFloat('0', aMB) + ' MB';
+end;
+
+// What matters for the user is how much application data can still be
+// stored before Oracle XE refuses with ORA-12954 (12 GB limit):
+//   free space inside the user-data files (they need not grow for it)
+// + how far those files may still autoextend without the total
+//   allocated size of all datafiles crossing 12 GB.
+// SYSTEM/SYSAUX/UNDO/TEMP are not application data and are left out.
 Procedure TFDBSpace.RefreshSummary;
 Var SummarySQL : String;
+    appUsedMB  : Extended;
+    totalGB    : Extended;
 begin
   Screen.Cursor := crHourGlass;
   try
     SummarySQL :=
-      'SELECT ROUND(SUM(bytes)/1024/1024/1024,2) AS used_gb, '+
+      'WITH f AS ( '+
+      '  SELECT df.tablespace_name, df.bytes, df.maxbytes, df.autoextensible, '+
+      '         ts.contents, NVL(fs.free,0) AS free '+
+      '  FROM   dba_data_files df '+
+      '  JOIN   dba_tablespaces ts ON ts.tablespace_name = df.tablespace_name '+
+      '  LEFT JOIN (SELECT file_id, SUM(bytes) AS free FROM dba_free_space GROUP BY file_id) fs '+
+      '         ON fs.file_id = df.file_id), '+
+      't AS (SELECT SUM(bytes) AS total FROM f), '+
+      'u AS (SELECT NVL(SUM(bytes - free),0) AS used, '+
+      '             NVL(SUM(free),0) AS free_inside, '+
+      '             NVL(SUM(CASE WHEN autoextensible = ''YES'' '+
+      '                          THEN GREATEST(maxbytes - bytes,0) ELSE 0 END),0) AS can_grow '+
+      '      FROM f '+
+      '      WHERE contents = ''PERMANENT'' AND tablespace_name NOT IN (''SYSTEM'',''SYSAUX'')) '+
+      'SELECT ROUND(t.total/1024/1024/1024,2) AS total_gb, '+
       '       12 AS limit_gb, '+
-      '       ROUND((12-SUM(bytes)/1024/1024/1024),2) AS free_gb, '+
-      '       ROUND(SUM(bytes)/1024/1024/1024/12*100,2) AS used_percent '+
-      'FROM dba_segments';
+      '       ROUND(u.used/1024/1024) AS app_used_mb, '+
+      '       ROUND((u.free_inside + LEAST(u.can_grow, GREATEST(12*POWER(1024,3) - t.total,0)))/1024/1024) AS headroom_mb '+
+      'FROM t, u';
     SummaryQuery.Close;
     SummaryQuery.SQL.Text := SummarySQL;
     try
@@ -92,10 +122,26 @@ begin
       copyToClipboard(SummarySQL);
       raise;
     end;
-    LUsed.Caption  := 'Wykorzystano: ' + SummaryQuery.FieldByName('used_gb').AsString  + ' GB';
-    LLimit.Caption := 'Limit: '        + SummaryQuery.FieldByName('limit_gb').AsString + ' GB';
-    LFree.Caption  := 'Wolne: '        + SummaryQuery.FieldByName('free_gb').AsString  + ' GB';
-    FUsedPercent   := SummaryQuery.FieldByName('used_percent').AsFloat;
+    appUsedMB    := SummaryQuery.FieldByName('app_used_mb').AsFloat;
+    FHeadroomMB  := SummaryQuery.FieldByName('headroom_mb').AsFloat;
+    totalGB      := SummaryQuery.FieldByName('total_gb').AsFloat;
+    if appUsedMB + FHeadroomMB > 0 then
+      FUsedPercent := appUsedMB / (appUsedMB + FHeadroomMB) * 100
+    else
+      FUsedPercent := 0;
+
+    LUsed.Caption  := 'Dane aplikacji: ' + FormatSizeMB(appUsedMB);
+    LFree.Caption  := 'Mo'#191'na jeszcze zapisa'#230': ' + FormatSizeMB(FHeadroomMB);
+    LLimit.Caption := 'Pliki bazy: ' + FormatFloat('0.00', totalGB) + ' GB (limit XE '
+                      + SummaryQuery.FieldByName('limit_gb').AsString + ' GB)';
+    LFree.Font.Style := [fsBold];
+    LUsed.ShowHint  := True;
+    LFree.ShowHint  := True;
+    LLimit.ShowHint := True;
+    LUsed.Hint  := 'Rozmiar danych zapisanych w bazie (bez tablespace''ów systemowych).';
+    LFree.Hint  := 'Tyle danych mo'#191'na jeszcze zapisa'#230', zanim Oracle XE zg'#179'osi b'#179#185'd ORA-12954 (limit 12 GB).';
+    LLimit.Hint := 'Suma rozmiar'#243'w wszystkich plik'#243'w danych, w tym SYSAUX i UNDO. '
+                 + 'Mo'#191'e przekracza'#230' 12 GB - wa'#191'ne jest pole "Mo'#191'na jeszcze zapisa'#230'".';
     SummaryQuery.Close;
     UsageBar.Invalidate;
   finally
@@ -139,8 +185,9 @@ begin
     Brush.Color := RGB(232, 232, 232);
     FillRect(UsageBar.ClientRect);
 
-    if FUsedPercent >= 90 then barColor := RGB(206, 46, 46)
-    else if FUsedPercent >= 70 then barColor := RGB(230, 145, 30)
+    // colour by how much application data can still be stored
+    if FHeadroomMB < 100 then barColor := RGB(206, 46, 46)
+    else if FHeadroomMB < 500 then barColor := RGB(230, 145, 30)
     else barColor := RGB(46, 150, 74);
 
     fillWidth := Round((UsageBar.Width - 2) * (FUsedPercent / 100));
@@ -154,7 +201,7 @@ begin
     Brush.Style := bsClear;
     Rectangle(0, 0, UsageBar.Width, UsageBar.Height);
 
-    pctText := FormatFloat('0.0', FUsedPercent) + ' %';
+    pctText := FormatFloat('0.0', FUsedPercent) + ' % zaj'#234'te';
     Font.Color := clBlack;
     Font.Style := [fsBold];
     Brush.Style := bsClear;

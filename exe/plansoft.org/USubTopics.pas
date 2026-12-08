@@ -18,6 +18,9 @@ function  SubTopicsEdit(const aSubId : string; const aForId : string = '') : boo
 procedure SubTopicsFill(const aPerId, aGroSel : string);
 // a question with Polish buttons (Tak / Nie / Anuluj) - MessageBox shows the language of Windows
 function  askPL(const msg : string; buttons : TMsgDlgButtons) : integer;
+// the objects of the database the functions of 2026-11 need (script 2026.11.21: SPL_PKG, SUB_TOPICS) - false and a
+// message when the database was not updated yet. aNames: 'SPL_PKG' or 'SPL_PKG,SUB_TOPICS'
+function  DbObjectsReady(const aNames : string) : boolean;
 // the name of the field of the topics - Opis 3 (CLASSES.DESC3) in Plik | Ustawienia konfiguracyjne | Opis dla zajêcia;
 // no name - "Temat zajêæ" (aSave - saved as the name of the field: CLASS_DESC3, the field shown in the windows)
 function  TopicsFieldName(aSave : boolean) : string;
@@ -27,6 +30,20 @@ implementation
 uses DM, UUtilityParent, UUtilities, UFMain, UFProgramSettings;
 
 const C_TOPICS_FIELD = 'Temat zajêæ';
+
+function DbObjectsReady(const aNames : string) : boolean;
+var t, n : integer;
+    list : string;
+begin
+  list := '';
+  n := WordCount(aNames, [',']);
+  for t := 1 to n do list := Merge(list, '''' + UpperCase(Trim(ExtractWord(t, aNames, [',']))) + '''', ',');
+  result := StrToIntDef(DModule.SingleValue('select count(distinct object_name) from all_objects where object_name in (' + list +
+                                            ') and object_type in (''PACKAGE'', ''TABLE'')'), 0) >= n;
+  if not result then
+    SError('Ta funkcja wymaga aktualizacji bazy danych (skrypt 2026.11.21). Uruchom aktualizacjê bazy (UpdateDatabase.bat) ' +
+           'albo skontaktuj siê z administratorem.');
+end;
 
 function TopicsFieldName(aSave : boolean) : string;
 begin
@@ -431,6 +448,7 @@ var dlg : TTopicsEditDlg;
 begin
   result := false;
   if aSubId = '' then exit;
+  if not DbObjectsReady('SPL_PKG,SUB_TOPICS') then exit;
   dlg := TTopicsEditDlg.CreateDlg(Application, aSubId, aForId);
   try
     dlg.ShowModal;

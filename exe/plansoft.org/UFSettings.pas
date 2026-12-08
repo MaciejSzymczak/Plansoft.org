@@ -482,7 +482,7 @@ begin
   FWWWGenerator := TFWWWGenerator.Create(Application);
 
   resetLinkFileNames; // kolumna Link: aktualne nazwy plików
-  FProgress.Show;
+  FProgress.ShowInfo('Przygotowanie wydruku rozk³adu zajêæ');
   FProgress.ProgressBar.Position := 50;
   FProgress.Refresh;
 

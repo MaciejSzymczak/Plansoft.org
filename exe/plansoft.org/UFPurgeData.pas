@@ -113,6 +113,7 @@ end;
 procedure TFPurgeData.BExecuteClick(Sender: TObject);
 var dummy : shortString;
 begin
+ FProgress.ShowInfo('Usuwanie danych'); //2026-12: the bar was not shown (FProgress.Hide below only)
  FProgress.ProgressBar.Position :=  50;
  FProgress.Refresh;
 

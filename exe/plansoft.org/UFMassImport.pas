@@ -141,7 +141,7 @@ begin
   dmodule.commitTrans;  //=beginTrans
 
   if openDialog.Execute then begin
-    FProgress.Show;
+    FProgress.ShowInfo('Import danych z pliku Excel');
     LCID := GetUserDefaultLCID;
     ExcelApplication.Connect;
     ExcelApplication.Visible[LCID] := true;
@@ -573,7 +573,7 @@ begin
   connected := false;
   inTrans   := false;
   ins       := nil;
-  FProgress.Show;
+  FProgress.ShowInfo('Wczytywanie pliku z rozk³adem zajêæ');
   try
     try
       LCID := GetUserDefaultLCID;
@@ -684,6 +684,7 @@ begin
   try
     if not LoadTimetableFile(reportFile) then exit;
     try
+      FProgress.SetInfo('Wstawianie zajêæ z pliku');
       FProgress.ProgressBar.Position := 65;
       FProgress.Refresh;
       ExecLong('begin cla_interface_pkg.import; end;');
@@ -741,6 +742,7 @@ begin
   try
     if not LoadTimetableFile(reportFile) then exit;
     try
+      FProgress.SetInfo('Wyszukiwanie zajêæ do usuniêcia');
       FProgress.ProgressBar.Position := 65;
       FProgress.Refresh;
       ExecLong('begin cla_interface_pkg.matchForDelete; end;');

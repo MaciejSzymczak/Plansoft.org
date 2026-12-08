@@ -11,7 +11,7 @@ Program:
 3. pobiera z GitHub skrypty nowsze niż wersja bazy oraz wszystkie pakiety (`Packages`);
 4. wykonuje je po kolei (według daty w nazwie pliku), a po każdym poprawnym skrypcie zapisuje jego wersję;
 5. na końcu kompiluje nieprawidłowe obiekty i zgłasza te, które przestały być prawidłowe;
-6. zapisuje log `logs\Aktualizacja_<data>.txt` – potwierdzenie wykonania wszystkich operacji.
+6. zapisuje log `logs\Update_<data>.txt` – potwierdzenie wykonania wszystkich operacji.
 
 Błąd w skrypcie przerywa aktualizację, a wersja tego skryptu nie jest zapisywana – po usunięciu przyczyny
 wystarczy uruchomić aktualizację ponownie. Błędy typu „obiekt już istnieje” (ORA-00955, ORA-01430 itp.) są tylko

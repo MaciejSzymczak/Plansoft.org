@@ -266,7 +266,7 @@ begin
   problems := TStringList.Create;
   cnt      := 0;
   Screen.Cursor := crHourGlass;
-  FProgress.Show;
+  FProgress.ShowInfo('Zapis rozk³adu w Excel: wczytywanie nazw');
   progress(0);
   try
     periodClause := UCommon.getWhereClausefromPeriod('ID = ' + currentPeriod.Text, 'XXX.');
@@ -284,6 +284,7 @@ begin
     loadNames('F', 'Forma',      'SELECT ID, cla_interface_pkg.exportName(''F'', ID), NAME FROM FORMS'+
                                  ' WHERE ID IN (SELECT FOR_ID FROM CLASSES XXX WHERE '+periodClause+')');
     keys.Sorted := true;
+    FProgress.SetInfo('Zapis rozk³adu w Excel: pobieranie zajêæ');
     progress(25);
 
     // liczba zajêæ okresu - tylko do paska postêpu
@@ -330,6 +331,7 @@ begin
         if (n mod 200 = 0) and (total > 0) then progress(25 + 45 * n div total);
         Next;
       end;
+    FProgress.SetInfo('Zapis rozk³adu w Excel: tworzenie arkusza');
     progress(70);
 
     if cnt = 0 then begin

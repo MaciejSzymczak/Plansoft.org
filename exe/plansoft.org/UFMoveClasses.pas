@@ -232,7 +232,7 @@ begin
 
     dmodule.CommitTrans; // = BeginTrans
     Screen.Cursor := crHourGlass;
-    FProgress.Show;
+    FProgress.ShowInfo('Przesuwanie rozk³adu: wyszukiwanie zajêæ');
     try
       dmodule.SQL('delete from cla_interface where created_by = user');
       ins := TADOQuery.Create(self);
@@ -298,7 +298,7 @@ begin
         exit;
       end;
       Screen.Cursor := crHourGlass;
-      FProgress.Show;
+      FProgress.ShowInfo('Przesuwanie rozk³adu zajêæ');
       FProgress.ProgressBar.Position := 30;
       FProgress.Refresh;
 

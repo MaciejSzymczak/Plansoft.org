@@ -284,7 +284,7 @@ Var columnsSelect, columnsGroupBy      : String;
 
 
 begin
-  FProgress.Show;
+  FProgress.ShowInfo('Raportowanie: przygotowanie zapytania');
   FProgress.ProgressBar.Position :=  10;
   FProgress.Refresh;
 
@@ -608,9 +608,11 @@ begin
    Try
    dm.logSQLStart ('SQL', S);
 
+   FProgress.SetInfo('Raportowanie: pobieranie danych');
    FProgress.ProgressBar.Position :=  30;
    FProgress.Refresh;
    Query.Open;
+   FProgress.SetInfo('Raportowanie: wyœwietlanie wyników');
    FProgress.ProgressBar.Position :=  80;
    FProgress.Refresh;
 

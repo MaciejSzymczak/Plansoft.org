@@ -32,7 +32,7 @@ uses DM, UFFloatingMessage, UProgress, UCommon, UUtilityParent;
 procedure TFDataEnrichment.LecSubClick(Sender: TObject);
 var query : string;
 begin
-   FProgress.Show;
+   FProgress.ShowInfo('Wzbogacanie danych: przedmioty wyk³adowców');
    FProgress.ProgressBar.Position :=  50;
    FProgress.Refresh;
 

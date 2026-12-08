@@ -20,7 +20,7 @@ object FProgress: TFProgress
     Left = 8
     Top = 8
     Width = 969
-    Height = 17
+    Height = 21
     Position = 50
     TabOrder = 0
   end

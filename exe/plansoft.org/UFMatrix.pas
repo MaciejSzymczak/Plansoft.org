@@ -375,7 +375,7 @@ end;
 
 
 begin
-  FProgress.Show;
+  FProgress.ShowInfo('Otwieranie okna Tabela przestawna');
   FProgress.Refresh;
 
   if FormatDateTime('yyyy-mm-dd', source_date_from.Datetime) = '2000-01-01' then source_date_from.Date := now-365;
@@ -882,6 +882,7 @@ Begin
  STATUS.Caption := S;
  STATUS.Refresh;
 
+ if S <> '' then FProgress.SetInfo('Tabela przestawna: ' + S);
  FProgress.ProgressBar.Position :=  pct;
  FProgress.Refresh;
 End;
@@ -1201,7 +1202,7 @@ begin
 
     // ----------------- set where clause -------------------------
 
-    FProgress.Show;
+    FProgress.ShowInfo('Tabela przestawna');
     UpdStatus('Budowanie warunków zapytañ', 10);
     dateFrom := DateToOracle(source_date_from.Datetime);
     dateTo   := DateToOracle(source_date_to.Datetime);

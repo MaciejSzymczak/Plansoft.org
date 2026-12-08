@@ -30,14 +30,14 @@ inherited FDBSpace: TFDBSpace
       Caption = 'Wykorzystano: -'
     end
     object LLimit: TLabel
-      Left = 180
+      Left = 400
       Top = 42
       Width = 32
       Height = 13
       Caption = 'Limit: -'
     end
     object LFree: TLabel
-      Left = 300
+      Left = 180
       Top = 42
       Width = 41
       Height = 13

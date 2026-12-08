@@ -245,7 +245,7 @@ begin
    if question('Okresy Ÿród³owy i docelowy zaczynaj¹ siê w ró¿nych dniach tygodnia. Kontynuowaæ ?') <> id_yes then exit;
 
  FProgress.ProgressBar.Position :=  0;
- FProgress.show;
+ FProgress.ShowInfo('Kopiowanie rozk³adu zajêæ');
  FProgress.Refresh;
 
  try
@@ -254,6 +254,7 @@ begin
        FProgress.ProgressBar.Position :=  Round(currentDay * 100 / (1+Trunc(source_date_to.DateTime - source_date_from.DateTime)));
        currentDayDsp :=       DateTimeToStr  (IncDay(source_date_from.datetime,currentDay));
        Self.Caption := 'Kopiowanie rozk³adu. KOPIOWANIE DNIA:'+  currentDayDsp ;
+       FProgress.SetInfo('Kopiowanie rozk³adu zajêæ: ' + currentDayDsp);
        FProgress.Refresh;
 
 			  with dmodule.QWork do begin

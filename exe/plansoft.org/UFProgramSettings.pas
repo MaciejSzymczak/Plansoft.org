@@ -664,7 +664,7 @@ begin
   Exit;
  End;
 
- FProgress.Show;
+ FProgress.ShowInfo('Odœwie¿anie pól nadmiarowych');
  FProgress.ProgressBar.Position := 50;
  FProgress.Refresh;
  try

@@ -294,7 +294,7 @@ Var x, y : Integer;
 
 begin
   if not mainPage.Visible then exit;
-  FProgress.Show;
+  FProgress.ShowInfo('Wczytywanie uprawnieñ');
   dispLog (1,'FplannerPermissions : planners');
 
 

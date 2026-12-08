@@ -29,35 +29,6 @@ ORDER BY GB DESC;
 SELECT COUNT(DISTINCT sql_id)
 FROM v$sql;
 
-
-BEGIN
-  DBMS_WORKLOAD_REPOSITORY.MODIFY_SNAPSHOT_SETTINGS(
-    topnsql => 30,
-    interval => 60
-  );
-END;
-/
-
-BEGIN
-  DBMS_WORKLOAD_REPOSITORY.MODIFY_SNAPSHOT_SETTINGS(
-    retention => 11520  -- 8 dni
-  );
-END;
-/
-
-BEGIN
-  DBMS_WORKLOAD_REPOSITORY.DROP_SNAPSHOT_RANGE(
-    low_snap_id  => 1,
-    high_snap_id => 200
-  );
-END;
-/
-
-BEGIN
-  DBMS_WORKLOAD_REPOSITORY.MODIFY_BASELINE_WINDOW_SIZE(window_size => 5);
-END;
-/
-
 --confirmation
 SELECT baseline_id, baseline_name, baseline_type, moving_window_size
 FROM dba_hist_baseline
@@ -141,14 +112,12 @@ CLEAN SYSTEM OBJECTS
 =======================================================
 connect as sys
 
-select sum(bytes)/1024/1024/1024 size_in_gb from dba_segments 
-
 --search for candidates to clear
 select * from dba_segments order by bytes desc
 
 purge dba_recyclebin;
 truncate table aud$;
-begin dbms_stats.purge_stats(sysdate-10); end;
+
 
 truncate table WRI$_ADV_OBJECTS;
 truncate table WRI$_SQLSET_PLAN_LINES;
@@ -158,8 +127,6 @@ select tablespace_name,sum(bytes)/1024/1024/1024 size_in_gb, file_name from dba_
 
 --not working ORA-03297
 --alter database datafile 'C:\APP\EXT.MSZYMCZAK\PRODUCT\21C\ORADATA\XE\XEPDB1\SYSAUX01.DBF' resize 6g; 
-
-
 
 2. Health check
 SELECT LISTAGG(name, ', ') WITHIN GROUP (ORDER BY name) AS GRUPY_DUPLIKATY

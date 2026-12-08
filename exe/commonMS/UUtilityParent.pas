@@ -1917,7 +1917,7 @@ initialization
  ApplicationDir := extractFileDir(application.exename);
  //FileCtrl.ForceDirectories(GetD+ '\'+GetTerminalName);
 
- VersionOfApplication := '2026-11-29';
+ VersionOfApplication := '2026-12-08';
  NazwaAplikacji := Application.Title+' ('+VersionOfApplication+')';
 
  try
