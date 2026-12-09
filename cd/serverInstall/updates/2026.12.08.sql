@@ -11,8 +11,10 @@ commit;
 -- (error 12954). This script:
 --   3. sets cursor_sharing = FORCE
 --   4. installs/repairs the daily job AUDIT_PURGE (the old procedure
---      PURGE_AUDIT_TRAIL failed every day and purged nothing)
---   5. switches off features that only fill SYSAUX
+--      PURGE_AUDIT_TRAIL failed every day and purged nothing); it now also
+--      purges the event log and the history tables in USERS
+--   5. switches off features that only fill SYSAUX, shortens the
+--      scheduler log, switches the recycle bin off
 --   6. switches off AWR/ASH for the whole instance (root container)
 --
 -- Everything runs as SYS (SYSDBA) connected to the pluggable database of
@@ -37,19 +39,45 @@ ALTER SYSTEM SET cursor_sharing = FORCE SCOPE=BOTH;
 -- ---------------------------------------------------------------------
 -- 4. Daily housekeeping job AUDIT_PURGE (owned by SYS)
 -- ---------------------------------------------------------------------
--- Deletes records older than DAYS days from:
---   a) the old-style audit trail SYS.AUD$ (tablespace SYSTEM)
---   b) the unified audit trail AUDSYS (tablespace SYSAUX)
---   c) PLANNER.CLASSES_HISTORY (application change history, tablespace
---      USERS), max 10 000 rows per run; skipped if the table is missing.
+-- Deletes old records (retention in brackets):
+--   SYS.AUD$                      old-style audit trail      (DAYS parameter = 31)
+--   unified audit trail (AUDSYS)  new-style audit, SYSAUX    (DAYS parameter = 31)
+--   PLANNER.CLASSES_HISTORY       history of classes         (DAYS parameter = 31)
+--   PLANNER.XXMSZTOOLS_EVENTLOG   application event log      (90 days; log-in/log-out
+--                                 entries PLANOWANIE.SESSION 365 days)
+--   PLANNER.RES_PLA_HISTORY       history of permissions     (365 days)
+--   PLANNER.LECTURERS_HISTORY, GRO_CLA_HISTORY, LEC_CLA_HISTORY,
+--   ROM_CLA_HISTORY, FORMS_HISTORY  history of changes       (365 days)
+-- Rows are deleted in chunks of 10 000 with a COMMIT after each chunk, so
+-- the undo tablespace does not grow even when there is a large backlog
+-- (max 2 000 000 rows per table per run; the rest goes next night).
+-- A table or column that does not exist (e.g. before the import in step 2,
+-- or an older schema) is skipped.
 CREATE OR REPLACE PROCEDURE purge_audit_trail (days IN NUMBER) AS
   purge_date DATE := TRUNC(SYSDATE - days);
   purge_ts   TIMESTAMP;
-BEGIN
-  -- a) old-style audit trail
-  DELETE FROM sys.aud$ WHERE ntimestamp# < purge_date;
 
-  -- b) unified audit trail. Oracle expects the cut-off time in UTC.
+  PROCEDURE purge_table(p_delete VARCHAR2, p_before DATE) IS
+    chunks PLS_INTEGER := 0;
+  BEGIN
+    LOOP
+      EXECUTE IMMEDIATE p_delete || ' AND ROWNUM <= 10000' USING p_before;
+      EXIT WHEN SQL%ROWCOUNT = 0;
+      COMMIT;
+      chunks := chunks + 1;
+      EXIT WHEN chunks >= 200;
+    END LOOP;
+    COMMIT;
+  EXCEPTION
+    WHEN OTHERS THEN
+      -- -942 table does not exist, -904 column does not exist
+      IF SQLCODE NOT IN (-942, -904) THEN RAISE; END IF;
+  END;
+BEGIN
+  -- old-style audit trail
+  purge_table('DELETE FROM sys.aud$ WHERE ntimestamp# < :d', purge_date);
+
+  -- unified audit trail. Oracle expects the cut-off time in UTC.
   SELECT SYS_EXTRACT_UTC(SYSTIMESTAMP) - NUMTODSINTERVAL(days, 'DAY')
   INTO   purge_ts FROM dual;
   DBMS_AUDIT_MGMT.SET_LAST_ARCHIVE_TIMESTAMP(
@@ -59,17 +87,18 @@ BEGIN
     audit_trail_type        => DBMS_AUDIT_MGMT.AUDIT_TRAIL_UNIFIED,
     use_last_arch_timestamp => TRUE);
 
-  -- c) application change history
-  BEGIN
-    EXECUTE IMMEDIATE
-      'DELETE FROM planner.classes_history WHERE effective_end_date < :d AND ROWNUM < 10000'
-      USING purge_date;
-  EXCEPTION
-    WHEN OTHERS THEN
-      IF SQLCODE <> -942 THEN RAISE; END IF;   -- table does not exist
-  END;
-
-  COMMIT;
+  -- application data (tablespace USERS)
+  purge_table('DELETE FROM planner.classes_history WHERE effective_end_date < :d', purge_date);
+  purge_table('DELETE FROM planner.xxmsztools_eventlog WHERE created < :d'
+              || ' AND NVL(module_name, ''-'') <> ''PLANOWANIE.SESSION''', TRUNC(SYSDATE) - 90);
+  purge_table('DELETE FROM planner.xxmsztools_eventlog WHERE created < :d'
+              || ' AND module_name = ''PLANOWANIE.SESSION''', TRUNC(SYSDATE) - 365);
+  purge_table('DELETE FROM planner.res_pla_history WHERE last_update_date < :d', TRUNC(SYSDATE) - 365);
+  purge_table('DELETE FROM planner.lecturers_history WHERE effective_end_date < :d', TRUNC(SYSDATE) - 365);
+  purge_table('DELETE FROM planner.gro_cla_history WHERE effective_end_date < :d', TRUNC(SYSDATE) - 365);
+  purge_table('DELETE FROM planner.lec_cla_history WHERE effective_end_date < :d', TRUNC(SYSDATE) - 365);
+  purge_table('DELETE FROM planner.rom_cla_history WHERE effective_end_date < :d', TRUNC(SYSDATE) - 365);
+  purge_table('DELETE FROM planner.forms_history WHERE effective_end_date < :d', TRUNC(SYSDATE) - 365);
 END;
 /
 
@@ -86,7 +115,7 @@ BEGIN
     job_action      => 'begin purge_audit_trail(31); end;',
     repeat_interval => 'FREQ=DAILY;BYHOUR=2;BYMINUTE=0',
     enabled         => TRUE,
-    comments        => 'Plansoft.org: purge audit trails and old CLASSES_HISTORY (keep 31 days)');
+    comments        => 'Plansoft.org: purge audit trails, event log and history tables');
 END;
 /
 
@@ -137,6 +166,22 @@ BEGIN
        'BEGIN DBMS_WORKLOAD_REPOSITORY.DROP_SNAPSHOT_RANGE(low_snap_id => 1, high_snap_id => 999999999); END;');
   step('5e AWR autoflush of this PDB off',
        'ALTER SYSTEM SET awr_pdb_autoflush_enabled = FALSE');
+
+  -- 5f. Scheduler log: Oracle keeps a row for every run of every job (default
+  --     30 days); keep 7 days. WAITING_TASKS_PROCESSOR_TASK runs every 5
+  --     minutes - its runs are not logged at all any more.
+  step('5f scheduler log kept 7 days',
+       'BEGIN DBMS_SCHEDULER.SET_SCHEDULER_ATTRIBUTE(''log_history'', ''7''); END;');
+  step('5f logging of WAITING_TASKS_PROCESSOR_TASK off',
+       'BEGIN DBMS_SCHEDULER.SET_ATTRIBUTE(''PLANNER.WAITING_TASKS_PROCESSOR_TASK'', ''logging_level'', DBMS_SCHEDULER.LOGGING_OFF); END;');
+
+  -- 5g. Recycle bin off: a dropped table frees its space at once (the price:
+  --     FLASHBACK TABLE ... TO BEFORE DROP is no longer possible). DEFERRED =
+  --     applies to new sessions. Then empty the recycle bin.
+  step('5g recycle bin off',
+       'ALTER SYSTEM SET recyclebin = OFF DEFERRED');
+  step('5g recycle bin emptied',
+       'PURGE DBA_RECYCLEBIN');
 END;
 /
 

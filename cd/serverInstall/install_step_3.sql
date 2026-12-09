@@ -22,6 +22,13 @@ begin
 --DISPLAY SCHEDULED JOBS:  select * from dba_scheduler_jobs
 --DROP JOB              :  begin dbms_scheduler.drop_job('WAITING_TASKS_PROCESSOR'); end;
 end;
+/
+
+-- The job runs every 5 minutes: do not log its runs (they would fill SYSAUX).
+begin
+  dbms_scheduler.set_attribute('WAITING_TASKS_PROCESSOR_TASK', 'logging_level', dbms_scheduler.logging_off);
+end;
+/
 
 
 insert into system_parameters (name, value) values ('DIFF_MODE', 'SCHEDULER');
