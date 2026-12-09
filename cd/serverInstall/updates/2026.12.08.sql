@@ -19,7 +19,7 @@ commit;
 --
 -- Everything runs as SYS (SYSDBA) connected to the pluggable database of
 -- Plansoft.org (normally XEPDB1); section 6 switches to the root container
--- CDB$ROOT and back. Oracle 12c or later.
+-- CDB$ROOT and back. Oracle 18c or later (container database).
 --
 -- Rules for UpdateDatabase.ps1: any "ORA-" text in the output stops the
 -- update. The optional settings (sections 5 and 6 a) therefore catch their
@@ -189,19 +189,18 @@ END;
 -- 6. Instance-wide: no AWR snapshots, no ASH sampling, no ADDM.
 --    This parameter can only be changed in the root container, so the
 --    session switches to CDB$ROOT and back to the original container.
---    (On a non-container database the switch is simply skipped.)
+--    The original container name is kept in the SQL*Plus variable
+--    orig_con. A substitution variable must not be the FIRST word of a
+--    line (SQL*Plus recognises the command before substituting), so it is
+--    only used inside the ALTER SESSION statement.
+--    Oracle XE 18c/21c is always a container database (CDB).
 -- ---------------------------------------------------------------------
 SET DEFINE ON
 SET VERIFY OFF
-COLUMN cmd_to_root NEW_VALUE switch_to_root NOPRINT
-COLUMN cmd_back    NEW_VALUE switch_back    NOPRINT
-SELECT CASE WHEN cdb = 'YES' THEN 'ALTER SESSION SET CONTAINER = CDB$ROOT'
-            ELSE 'REM not a container database' END AS cmd_to_root,
-       CASE WHEN cdb = 'YES' THEN 'ALTER SESSION SET CONTAINER = ' || SYS_CONTEXT('USERENV','CON_NAME')
-            ELSE 'REM not a container database' END AS cmd_back
-FROM   v$database;
+COLUMN orig_con NEW_VALUE orig_con NOPRINT
+SELECT SYS_CONTEXT('USERENV','CON_NAME') AS orig_con FROM dual;
 COMMIT;
-&switch_to_root;
+ALTER SESSION SET CONTAINER = CDB$ROOT;
 BEGIN
   EXECUTE IMMEDIATE 'ALTER SYSTEM SET control_management_pack_access = ''NONE'' SCOPE=BOTH';
   DBMS_OUTPUT.PUT_LINE('done:    6 control_management_pack_access = NONE');
@@ -210,5 +209,5 @@ EXCEPTION
     DBMS_OUTPUT.PUT_LINE('skipped: 6 control_management_pack_access (error ' || SQLCODE || ')');
 END;
 /
-&switch_back;
+ALTER SESSION SET CONTAINER = &orig_con;
 SET DEFINE OFF
