@@ -35,6 +35,9 @@ type
     // dostêp wszystkich pozycji Fmain.MapPlanners: '' = brak, 'E' = edycja, 'R' = tylko odczyt (jak w oknie Uprawnienia,
     // xxx_PLA.ACCESS_TYPE) - CheckListBox pokazuje tylko pozycje pasuj¹ce do filtra
     access     : array of string;
+    // dostêp zapisany w bazie w chwili otwarcia okna (ta sama kolejnoœæ co access) - zapisywane s¹ tylko
+    // pozycje, których dostêp u¿ytkownik zmieni³
+    origAccess : array of string;
     // visibleIdx[i] = indeks w Fmain.MapPlanners pozycji CheckListBox.Items[i]
     visibleIdx : array of integer;
     procedure showAccess(i : integer);
@@ -76,17 +79,23 @@ begin
    applyFilter;
 end;
 
+// Zapisuje tylko zmiany: dla pozycji, której dostêp u¿ytkownik zmieni³ w oknie, usuwa jej stary wiersz
+// i (jeœli dostêp nie jest pusty) wstawia nowy. Dostêpy pozosta³ych u¿ytkowników i autoryzacji - tak¿e tych,
+// których u¿ytkownik nie widzi na liœcie (Fmain.MapPlanners zawiera tylko pozycje widoczne dla niego) -
+// zostaj¹ nietkniête. Wczeœniej usuwane by³y wszystkie wiersze zasobu, a wstawiane tylko widoczne.
 procedure TFSharing.executeSQL(resourceType, resourceId : string);
  var t : integer;
- var sqlStatement : string;
+ var changes : string;
  begin
-   sqlStatement := 'begin'+cr;
-   sqlStatement := sqlStatement + 'delete from '+resourceType+'_PLA where '+resourceType+'_ID='+resourceId +';'+ cr;
+   changes := '';
    for t := 0 to Fmain.MapPlanners.cnt - 1 do
-     if access[t] <> '' then
-         sqlStatement := sqlStatement + 'INSERT INTO '+resourceType+'_PLA (ID, PLA_ID, '+resourceType+'_ID, ACCESS_TYPE) VALUES ('+resourceType+'PLA_SEQ.NEXTVAL, '+Fmain.MapPlanners.map[t].key+','+resourceId+','''+access[t]+''');'+cr;
-   sqlStatement := sqlStatement + 'commit;'+cr+'end;';
-   DModule.SQL(sqlStatement);
+     if access[t] <> origAccess[t] then begin
+       changes := changes + 'delete from '+resourceType+'_PLA where '+resourceType+'_ID='+resourceId+' and PLA_ID='+Fmain.MapPlanners.map[t].key+';'+cr;
+       if access[t] <> '' then
+         changes := changes + 'INSERT INTO '+resourceType+'_PLA (ID, PLA_ID, '+resourceType+'_ID, ACCESS_TYPE) VALUES ('+resourceType+'PLA_SEQ.NEXTVAL, '+Fmain.MapPlanners.map[t].key+','+resourceId+','''+access[t]+''');'+cr;
+     end;
+   if changes = '' then exit;
+   DModule.SQL('begin'+cr+changes+'commit;'+cr+'end;');
  end;
 
 // resourceId: jedno ID albo kilka ID oddzielonych przecinkami (np. tygodnie utworzone przyciskiem "Utwórz tygodnie")
@@ -186,10 +195,13 @@ begin
 
    currentUserOrroleID := -1;
    SetLength(access, Fmain.MapPlanners.cnt);
+   SetLength(origAccess, Fmain.MapPlanners.cnt);
    for t := 0 to Fmain.MapPlanners.cnt - 1 do begin
      access[t] := '';
      if cruid = 'I' then access[t] := 'E';
      if cruid = 'U' then access[t] := tmp.getValue(Fmain.MapPlanners.map[t].key, '');
+     // stan w bazie: nowy rekord (I) nie ma jeszcze dostêpów
+     if cruid = 'U' then origAccess[t] := access[t] else origAccess[t] := '';
      if Fmain.MapPlanners.map[t].key = fmain.getUserOrRoleID then begin
          currentUserOrroleID := t;
          if access[t] = '' then access[t] := 'E';
@@ -217,8 +229,11 @@ begin
 end;
 
 procedure TFSharing.BAdvClick(Sender: TObject);
+var t : integer;
 begin
   executeAll(presourceType, presourceId);
+  // zmiany s¹ ju¿ zapisane - nie zapisuj ich drugi raz
+  for t := 0 to High(access) do origAccess[t] := access[t];
   UFPlannerPermissions.ShowModal;
   Close;
 end;

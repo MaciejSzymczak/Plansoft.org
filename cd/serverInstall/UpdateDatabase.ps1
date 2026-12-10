@@ -4,7 +4,10 @@
   1. Reads the version of the database: select name from system_parameters where name like 'VERSION %'
   2. Gets the update scripts (cd/serverInstall/updates/yyyy.mm.dd*.sql) and the packages (updates/Packages/*.sql)
      from GitHub (or from a local folder: -Source), into a new working folder next to the log.
-  3. Runs, in the order of the dates, every script newer than the version of the database, with SQL*Plus.
+  3. Before the first script: a backup of the schema with exp (planner.dmp in the working folder next to the log,
+     the format of schema.dmp - restore: imp PLANNER/<password>@<database> FILE=planner.dmp FULL=Y into an empty
+     schema). A failed backup stops the update; -NoBackup skips it.
+     Then runs, in the order of the dates, every script newer than the version of the database, with SQL*Plus.
      The scripts may contain (plain SQL*Plus syntax - they still run by hand in SQL*Plus / SQL Developer):
         @@Packages/<package>.sql            install a package (from the same download)
         CONNECT sys AS SYSDBA               the next statements as SYS (asks for the password of SYS once)
@@ -21,7 +24,7 @@
 
   Usage:  UpdateDatabase.bat   (or)   powershell -ExecutionPolicy Bypass -File UpdateDatabase.ps1
           [-Database localhost:1521/XEPDB1 (asked for when not given)] [-Owner PLANNER] [-Source GitHub|<folder updates>] [-Branch master]
-          [-WhatIf]  (only shows what would be done)
+          [-WhatIf]  (only shows what would be done)   [-NoBackup]  (no exp backup before the update)
   The passwords are asked for (never written to files or logs).
 #>
 [CmdletBinding()]
@@ -35,6 +38,7 @@ param(
   [string] $SqlPlus = '',
   [string] $LogDir = '',
   [switch] $WhatIf,
+  [switch] $NoBackup,
   [System.Security.SecureString] $OwnerPassword,
   [System.Security.SecureString] $SysPassword
 )
@@ -290,7 +294,48 @@ if ($WhatIf) {
   exit 0
 }
 
+# backup of the schema before the first script: exp, the same format as schema.dmp (imp ... FULL=Y)
+function Backup-Schema {
+  $expExe = Join-Path (Split-Path -Parent $script:sqlplusExe) 'exp.exe'
+  if (-not (Test-Path $expExe)) {
+    Stop-Update ('exp.exe not found next to SQL*Plus (' + $expExe + '). Run the update with -NoBackup to skip the backup.')
+  }
+  $dmp = Join-Path $workDir 'planner.dmp'
+  $expLog = Join-Path $workDir 'planner_exp.log'
+  Write-Log ('Backup of the schema ' + $Owner.ToUpper() + ' (exp) to ' + $dmp + ' - this may take a few minutes ...')
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $expExe
+  # no USERID on the command line: exp asks for the user and the password - both are given on the standard input,
+  # so the password is not visible in the list of processes
+  $psi.Arguments = 'FILE="' + $dmp + '" LOG="' + $expLog + '" OWNER=' + $Owner + ' STATISTICS=NONE'
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardInput = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.WorkingDirectory = $workDir
+  # the character set of the database (AL32UTF8) - no conversion of the data
+  $psi.EnvironmentVariables['NLS_LANG'] = 'AMERICAN_AMERICA.AL32UTF8'
+  $p = [System.Diagnostics.Process]::Start($psi)
+  $outTask = $p.StandardOutput.ReadToEndAsync()
+  $errTask = $p.StandardError.ReadToEndAsync()
+  $p.StandardInput.WriteLine($Owner + '@' + $Database)
+  $p.StandardInput.WriteLine((Get-Password $Owner))
+  $p.StandardInput.Close()
+  $p.WaitForExit()
+  $out = $outTask.Result + $errTask.Result
+  Write-LogRaw ('----- backup: exp ' + $Owner.ToUpper() + ' -----')
+  Write-LogRaw $out.TrimEnd()
+  # exp: 0 = success, 3 = success with warnings, other = failure
+  if (($p.ExitCode -ne 0 -and $p.ExitCode -ne 3) -or -not (Test-Path $dmp)) {
+    $first = ($out -split "`n" | Where-Object { $_ -match 'ORA-|EXP-' } | Select-Object -First 3) -join ' '
+    Stop-Update ('Backup failed (exp exit code ' + $p.ExitCode + '): ' + $first + ' - nothing was changed. Run the update with -NoBackup to skip the backup.')
+  }
+  $mb = [math]::Round((Get-Item $dmp).Length / 1MB, 1)
+  Write-Log ('  Backup OK: ' + $dmp + ' (' + $mb + ' MB)' + $(if ($p.ExitCode -eq 3) { ' - with warnings, see the log' } else { '' })) 'Green'
+}
+
 # run
+if ($NoBackup) { Write-Log 'Backup skipped (-NoBackup).' 'Yellow' } else { Backup-Schema }
 $ok = 0
 foreach ($n in $pending) {
   $key = Get-Key $n
