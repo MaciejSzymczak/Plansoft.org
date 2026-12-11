@@ -14,10 +14,25 @@ if (process.env.ORACLE_CLIENT_DIR) {
 oracledb.outFormat = oracledb.OUT_FORMAT_OBJECT;
 oracledb.fetchAsString = [oracledb.CLOB];
 
+// Rola PLA_PERMISSION (uprawnienia planisty) jest chroniona hasłem i nie jest domyślnie włączona -
+// program Delphi włącza ją po zalogowaniu (UFMain.pas, DModule.AdditionalPerrmisions). WEB robi to samo
+// w każdym nowym połączeniu puli. Polecenie jest zapisane tak samo jak w Delphi (DM.dfm, TStrHolder):
+// XOR z kluczem, zapis szesnastkowy. To tylko zaciemnienie, nie zabezpieczenie.
+const ROLE_KEY = 'KONSTINWEST';
+const ROLE_SQL_HEX = '180a1a73060602126503180a101e1606040704161a1b056f071711071a1e031a110f6f0c0a7411160f041f15090e0312';
+const SET_ROLE_SQL = Buffer.from(ROLE_SQL_HEX, 'hex')
+  .map((b, i) => b ^ ROLE_KEY.charCodeAt(i % ROLE_KEY.length)).toString('latin1');
+
+// wywoływane przez pulę dla każdego nowego połączenia (sesji Oracle)
+function initSession(conn, requestedTag, done) {
+  conn.execute(SET_ROLE_SQL).then(() => done(), done);
+}
+
 async function createUserPool(user, password) {
   const pool = await oracledb.createPool({
     user, password, connectString,
     poolMin: 0, poolMax: 4, poolIncrement: 1, poolTimeout: 120,
+    sessionCallback: initSession,
   });
   // createPool nie sprawdza hasła przy poolMin = 0 - sprawdzamy pierwszym połączeniem
   try {
@@ -60,6 +75,9 @@ function loginErrorMessage(e) {
   if (code === 1017) return 'Nieprawidłowa nazwa użytkownika lub hasło.';
   if (code === 28000) return 'Konto jest zablokowane. Skontaktuj się z administratorem.';
   if (code === 28001) return 'Hasło wygasło. Zmień hasło w programie Plansoft.org lub skontaktuj się z administratorem.';
+  // włączanie roli PLA_PERMISSION (initSession): rola nie nadana / inne hasło roli w bazie
+  if (code === 1924) return 'Nie masz uprawnień do korzystania z aplikacji - brak nadanych uprawnień.';
+  if (code === 1979) return 'Nie udało się włączyć uprawnień planisty (PLA_PERMISSION) - skontaktuj się z administratorem.';
   if (e && /NJS-(500|503|511)|ECONNREFUSED|ORA-12541|ORA-12514/.test(e.message)) return 'Brak połączenia z bazą danych.';
   return 'Nie udało się zalogować: ' + (e && e.message ? e.message : e);
 }

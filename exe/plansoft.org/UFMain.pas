@@ -4964,6 +4964,7 @@ var  iniFile : tinifile;
      pPrintSettingsFileName     : string;
 
      periodId, roleId           : string[255];
+     errText                    : string;
 begin
  iniFile := TIniFile.Create( inifilename );
 
@@ -4992,16 +4993,27 @@ begin
 
  silentMode := true;
 
+ //2026-12: diagnostyka - etap i obiekt, przy którym eksport siê zatrzyma³, zawsze do logu programu
+ //(tak¿e bez "SQL log"): jedna linia na start i koniec, a przy b³êdzie - rodzaj b³êdu i etap
+ writelog(GetNowMarker + ' Eksport wsadowy: start, plik ' + inifilename + ', okres ' + pperiodName);
+ UFWWWGenerator.wwwDiagStep := 'ustawianie okresu ' + pperiodName + ': odczyt okresu i autoryzacji z bazy';
+ try
+
  periodId := dmodule.SingleValue('SELECT ID FROM PERIODS  WHERE NAME =:NAME','NAME='+pperiodName);
  if proleName <> ''
    then roleId := dmodule.SingleValue('SELECT ID FROM PLANNERS WHERE NAME =:NAME','NAME='+proleName)
    else roleId := '';
 
+ UFWWWGenerator.wwwDiagStep := 'ustawianie okresu ' + pperiodName + ': wybór okresu (id ' + periodId + ')';
  conPeriod.Text := periodid;
+ UFWWWGenerator.wwwDiagStep := 'ustawianie okresu ' + pperiodName + ': wybór autoryzacji "' + pRoleName + '" (id ' + roleId + ')';
  conRole.text   := RoleId;
+ UFWWWGenerator.wwwDiagStep := 'ustawianie okresu ' + pperiodName + ': odœwie¿enie siatki (setPeriod)';
  setPeriod;
 
+ UFWWWGenerator.wwwDiagStep := 'tworzenie okna generatora';
  FWWWGenerator  := TFWWWGenerator.Create(Application);
+ UFWWWGenerator.wwwDiagStep := 'ustawienia okna generatora z pliku ini';
  with FWWWGenerator do begin
      currentPeriod.Text               := periodid;
      genType.ItemIndex                := pgenType;
@@ -5015,18 +5027,32 @@ begin
      Groups.Checked                   := pGroups;
      Resources.Checked                := pResources;
      Lecturers.Checked                := pLecturers;
+     UFWWWGenerator.wwwDiagStep := 'otwieranie okna (listy grup, wyk³adowców, sal)';
      Show;
+     UFWWWGenerator.wwwDiagStep := 'ustawienia wydruku ' + pPrintSettingsFileName;
      with fsettings do begin
        Show;
        if pPrintSettingsFileName <> '' then Load(pPrintSettingsFileName);
        BCloseSettingsClick(nil);
      end;
+     UFWWWGenerator.wwwDiagStep := 'tworzenie witryny';
 
      fmain.wlog('BCreateClick: Start');
      BCreateClick(nil);
      fmain.wlog('BCreateClick: Stop');
 
      Free;
+ end;
+
+ writelog(GetNowMarker + ' Eksport wsadowy: koniec');
+ except
+   on E:Exception do begin
+     errText := 'Eksport wsadowy przerwany (' + ExtractFileName(inifilename) + '): ' + E.ClassName + ': ' + E.Message +
+                '. Etap: ' + UFWWWGenerator.wwwDiagStep;
+     writelog(GetNowMarker + ' ' + errText);
+     raise Exception.Create(errText + cr + 'Zapisano w logu programu (plik *.log w folderze ' +
+                            uutilityParent.ApplicationDocumentsPath + ').');
+   end;
  end;
 end;
 

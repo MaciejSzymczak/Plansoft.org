@@ -175,6 +175,9 @@ type
 
 var
   FWWWGenerator: TFWWWGenerator;
+  // 2026-12: co generator robi w tej chwili (etap, obiekt) - zapisywane do logu, gdy eksport wsadowy
+  // (FMain.commandLineWwwGenerator) zakoñczy siê b³êdem. Tylko przypisanie tekstu - nie spowalnia generowania.
+  wwwDiagStep : string = '';
 
 // zajêcia okresu dla zasobu - razem z zajêciami obiektów nadrzêdnych i podrzêdnych, z uwzglêdnieniem wykluczeñ
 // (getChildsAndParents); wspólne dla wydruku semestralnego i planu tygodniowego (UFWeeklySchoolPlan)
@@ -581,10 +584,14 @@ end;
 
 {$R *.DFM}
 
+// 2026-12: what is being done now - in the progress bar (was: the Status panel at the bottom of the window);
+// while the website is created with the counter "(12 z 300)". Also kept for the diagnostics (wwwDiagStep).
 procedure TFWWWGenerator.setStatus(i : shortString);
 begin
-  Status.Caption := i;
-  Status.refresh;
+  wwwDiagStep := i;
+  if progressTotal > 0
+    then progressText('Tworzenie witryny www (' + IntToStr(progressDone + 1) + ' z ' + IntToStr(progressTotal) + '): ' + i)
+    else progressText(i);
   Application.ProcessMessages;
 end;
 
@@ -2145,7 +2152,7 @@ begin
    if pResType='GRO' then tmpGROName := SearchAndReplace(objNames, ';', ', ');
    if pResType='ROM' then tmpROMName := SearchAndReplace(objNames, ';', ', ');
  end;
- setStatus('Tworzenie kalendarza:'+tmpLECName+tmpGROName+tmpROMName);
+ setStatus('Rozk³ad: '+tmpLECName+tmpGROName+tmpROMName);
 
  notesBeforeText := '';
  notesAfterText := '';
@@ -2537,9 +2544,9 @@ var ColoringIndex    : shortString;
       for t := 0 to GList.Count - 1 do if Groups.Checked    and GList.Checked[t] then inc(progressTotal);
       for t := 0 to LList.Count - 1 do if lecturers.Checked and LList.Checked[t] then inc(progressTotal);
       for t := 0 to RList.Count - 1 do if Resources.Checked and RList.Checked[t] then inc(progressTotal, iif(GenQRCodes.Checked, 2, 1));
-      FProgress.ProgressBar.Position := 0;
-      FProgress.ShowInfo('Tworzenie witryny www');
-      FProgress.Refresh;
+      // 2026-12: progressBegin/progressEnd - inside an outer bar (the login of the batch export) the same bar
+      // is used: the text and the position change, the outer progressEnd hides it
+      progressBegin(0, 'Tworzenie witryny www');
       lastWeekPlanBase  := '';
       lastWeekPlanWeeks := '';
       allWeeks := TStringList.Create;
@@ -2547,6 +2554,7 @@ var ColoringIndex    : shortString;
       allWeeks.Duplicates := dupIgnore;
       placeholders := TStringList.Create;
       try
+      wwwDiagStep := 'przygotowanie plików witryny';
       createPlaceholders;
       // spis treœci: tylko index.html (index.xml i layout.xslt nie s¹ ju¿ tworzone); index.html i menu.css w UTF-8
       assignFile(f, Folder.Text+'\menu.css');
@@ -2582,6 +2590,7 @@ var ColoringIndex    : shortString;
            fileExt := iif(FSettings.GPdfPrintOut.Checked,'.pdf','.htm');
            for t := 0 to GList.Count - 1 do begin
              if GList.Checked[t] then begin
+               wwwDiagStep := 'rozk³ad grupy: ' + GList.Items[t];
                ColoringIndex := getCode(FSettings.GViewType);
                With FSettings Do CalendarToHTML(
                currentPeriod.Text
@@ -2638,6 +2647,7 @@ var ColoringIndex    : shortString;
            fileExt := iif(FSettings.LPdfPrintOut.Checked,'.pdf','.htm');
            for t := 0 to LList.Count - 1 do begin
              if LList.Checked[t] then begin
+               wwwDiagStep := 'rozk³ad wyk³adowcy: ' + LList.Items[t];
                ColoringIndex := getCode(FSettings.LViewType);
                With FSettings Do CalendarToHTML(currentPeriod.Text, inttostr(integer(LList.Items.Objects[t])), 'LEC', getCode(LD1), getCode(LD2), getCode(LD3), getCode(LD4), getCode(LD5), LHEADER.Lines, LFOOTER.Lines, llShowLegend.Checked, iif(llegendAbbr.checked,1,0)*2+iif(llegendSummary.checked,1,0)*1 , lAddCreationDate.itemindex, ColoringIndex, LW.Text, LH.Text, LCELLSIZE.Text, LS1.Text, LS2.Text, LS3.Text, LS4.Text, LS5.Text, LB1.Checked, LB2.Checked, LB3.Checked, LB4.Checked, LB5.Checked,Folder.Text+'/'+StringToValidFileName(LList.Items[t])+'.htm', LRepeatMonthNames.Checked, LHideEmptyRows.Checked, LHideDows, lcomboSpan.itemIndex, lspanEmptyCells.checked,  ltransposition.Checked, lVerticalLines.checked, lnotes_before.Checked, lnotes_after.Checked, LPdfprintOut.checked, lpdfg.checked, lpdfl.checked, lpdfo.checked, lpdfs.checked, weeklyView.Checked, llegendColorBy.ItemIndex, LLink1.Checked, LLink2.Checked, LLink3.Checked, LLink4.Checked, LLink5.Checked, LWeekPlans.Checked);
                link(LList.Items[t], FSettings.LCurrentWeek.Checked);
@@ -2651,6 +2661,7 @@ var ColoringIndex    : shortString;
            fileExt := iif(FSettings.RPdfPrintOut.Checked,'.pdf','.htm');
            for t := 0 to RList.Count - 1 do begin
              if RList.Checked[t] then begin
+               wwwDiagStep := 'rozk³ad sali (zasobu): ' + RList.Items[t];
                try
                  ColoringIndex := getCode(FSettings.RViewType);
                  With FSettings Do CalendarToHTML(currentPeriod.Text, inttostr(integer(RList.Items.Objects[t])), 'ROM', getCode(RD1), getCode(RD2), getCode(RD3), getCode(RD4), getCode(RD5), RHEADER.Lines, RFOOTER.Lines, rRShowLegend.Checked, iif(rlegendAbbr.checked,1,0)*2+iif(rlegendSummary.checked,1,0)*1, rAddCreationDate.itemindex, ColoringIndex, RW.Text, RH.Text, RCELLSIZE.Text, RS1.Text, RS2.Text, RS3.Text, RS4.Text, RS5.Text, RB1.Checked, RB2.Checked, RB3.Checked, RB4.Checked, RB5.Checked,Folder.Text+'/'+StringToValidFileName(RList.Items[t])+'.htm' , RRepeatMonthNames.Checked, RHideEmptyRows.Checked, RHideDows, rcomboSpan.itemIndex, rspanEmptyCells.checked,  rtransposition.Checked, rVerticalLines.checked, rnotes_before.Checked, rnotes_after.Checked, rPdfprintOut.checked, rpdfg.checked, rpdfl.checked, rpdfo.checked, rpdfs.checked, weeklyView.Checked, rlegendColorBy.ItemIndex, RLink1.Checked, RLink2.Checked, RLink3.Checked, RLink4.Checked, RLink5.Checked, RWeekPlans.Checked );
@@ -2664,6 +2675,7 @@ var ColoringIndex    : shortString;
            end;
            WriteLn(fh, UTF8Encode('</ul></div></td>')); // zamkniêcie kolumny Zasoby - tylko gdy kolumna jest w tabeli
           end;
+          wwwDiagStep := 'spis treœci (index.html)';
           WriteLn(fh, UTF8Encode('</tr>'));
           WriteLn(fh, UTF8Encode('</table>'));
           WriteLn(fh, UTF8Encode('<div class="lastUpdate">Aktualizacja: '+DateTimeToStr(Now())+'</div>'));
@@ -2681,14 +2693,20 @@ var ColoringIndex    : shortString;
         removeEmptyPlaceholders;
         placeholders.Free;
         allWeeks.Free;
-        FProgress.Hide;
+        progressEnd;
       end;
+      wwwDiagStep := 'plik .htaccess';
       writeHtaccess(Folder.Text); //2026-11: browsers check every time whether the timetables changed
-      try
-        if GenQRCodes.Checked then generateRoomQRCodes; //2026-11: KodyQR.docx - QR codes for the doors of rooms
-      finally
-        FProgress.Hide;
+      wwwDiagStep := 'kody QR dla sal (KodyQR.docx)';
+      if GenQRCodes.Checked then begin //2026-11: KodyQR.docx - QR codes for the doors of rooms
+        progressBegin(0, 'Tworzenie kodów QR dla sal');
+        try
+          generateRoomQRCodes;
+        finally
+          progressEnd;
+        end;
       end;
+      progressTotal := 0; // setStatus outside this run (e.g. a single timetable) - without the counter
       if not fmain.silentMode then begin
           ShowFolder(Folder.Text);
           SError('Zrobione! Poproœ swojego informatyka, aby umieœci³ zawartoœæ tego folderu na serwerze Uczelni.');
@@ -2709,6 +2727,7 @@ begin
   case genType.ItemIndex of
    0:generateWebPage;
    1:begin
+       wwwDiagStep := 'kalendarze ICS';
        fmain.wlog('generateIcsCalendars: Start');
        UIcsGenerator.generateIcsCalendars (self, currentPeriod.text, getPageTitle, Folder.Text, xslt.Lines.Text, css.Lines.Text, IcsSQLHolder.Lines.Text, AddText.Text, Groups.Checked, lecturers.Checked, Resources.Checked, DoNotGenerateTableOfCon.Checked, GList, LList, RList);
        fmain.wlog('generateIcsCalendars: Stop');
@@ -3190,10 +3209,7 @@ procedure TFWWWGenerator.progressStep;
 begin
   inc(progressDone);
   if progressTotal <= 0 then exit;
-  if not FProgress.Visible then FProgress.Show;
-  FProgress.ProgressBar.Info := 'Tworzenie witryny www: ' + IntToStr(progressDone) + ' z ' + IntToStr(progressTotal);
-  FProgress.ProgressBar.Position := round(progressDone * FProgress.ProgressBar.Max / progressTotal);
-  FProgress.Refresh;
+  progressSet(round(progressDone * 100 / progressTotal));
 end;
 
 //2026-11: "Przyrostek do tytu³u" - added at the end of TITLE of every timetable (' ' + suffix; empty - nothing)

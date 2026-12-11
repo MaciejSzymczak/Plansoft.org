@@ -44,6 +44,8 @@ var
 procedure progressBegin(pos : integer; const aText : string = '');
 procedure progressSet(pos : integer; const aText : string = '');
 procedure progressEnd;
+//2026-12: only the text in the bar (the position is not changed); nothing when no progressBegin is active
+procedure progressText(const aText : string);
 
 implementation
 
@@ -197,6 +199,12 @@ begin
   end;
   FProgress.ShowInfo(aText);
   progressSet(pos);
+end;
+
+procedure progressText(const aText : string);
+begin
+  if (FProgress = nil) or (progressDepth <= 0) then exit;
+  FProgress.SetInfo(aText);
 end;
 
 procedure progressEnd;

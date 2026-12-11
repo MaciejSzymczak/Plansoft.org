@@ -20,8 +20,12 @@ $version = (Get-Content (Join-Path $src 'package.json') -Raw | ConvertFrom-Json)
 
 Push-Location $src
 try {
-    & $Npm ci --omit=dev --no-audit --no-fund
-    if ($LASTEXITCODE -ne 0) { throw 'npm ci nie powiodlo sie' }
+    # ostrzezenia npm (stderr) nie moga przerwac skryptu - o wyniku decyduje kod wyjscia
+    $ErrorActionPreference = 'Continue'
+    & $Npm ci --omit=dev --no-audit --no-fund 2>&1 | ForEach-Object { Write-Host $_ }
+    $npmExit = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($npmExit -ne 0) { throw 'npm ci nie powiodlo sie' }
 } finally { Pop-Location }
 
 $stage = Join-Path $env:TEMP ('plansoft-web-build-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
