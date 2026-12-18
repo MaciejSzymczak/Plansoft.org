@@ -305,7 +305,11 @@ begin
                                 ' when min(w.date_from) <> max(p.date_from) or max(w.date_to) <> max(p.date_to) then ''DATES'''+
                                 ' else ''SAME'' end from periods w, periods p where p.id = '+perId+' and w.sub_period_parent = p.id');
    if state = 'DATES' then FMain.createWeeks(perId)
-   else if state = 'SAME' then
+   else if state = 'SAME' then begin
+     // 2026-12: ":1" and ":2" below are binds of EXECUTE IMMEDIATE (Oracle), not parameters of the program - without
+     // ParamCheck := false ADO creates empty parameters for them: "Parameter object is improperly defined"
+     // (the same as FMain.createWeeks; DModule.SQL sets ParamCheck back to true)
+     Dmodule.QWork.ParamCheck := false;
      DModule.SQL(
        'declare'+cr+
        '  pid  number := '+perId+';'+cr+
@@ -334,6 +338,7 @@ begin
        '   where p.per_id = pid and w.sub_period_parent = pid;'+cr+
        '  commit;'+cr+
        'end;');
+   end;
  end;
  If CurrOperation in [AInsert,ACopy] Then begin
     FSharing.init('I','PER',ID.Text, QUERY.FieldByName('NAME').AsString);
@@ -399,10 +404,14 @@ begin
   end;
 end;
 
+// "Planowanie zablokowane dla innych" - only an administrator may switch it on.
+// 2026-12: was "isAdmin = true and Checked", i.e. "isAdmin = (true and Checked)": the message for a planner on every
+// record with the box unchecked (Dodaj, Klonuj, moving between records - OnClick of a TDBCheckBox comes also when the
+// record changes), and no check for an administrator. Now: only a click of the user (the box has the focus).
 procedure TFBrowsePERIODS.ChLokedFlagClick(Sender: TObject);
 begin
   inherited;
- if isAdmin = true and ChLokedFlag.Checked then begin
+ if (not isAdmin) and ChLokedFlag.Checked and ChLokedFlag.Focused then begin
    ChLokedFlag.Checked := false;
    SError('Ta funkcja jest dostêpna tylko dla administratora systemu');
  end;

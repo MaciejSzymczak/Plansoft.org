@@ -18,13 +18,18 @@
   4. Errors: "already exists" kinds of errors (ORA-00955, ORA-01430 ...) are warnings, other errors stop the update;
      the VERSION row of a script which failed is removed - the next run starts from that script again.
   5. At the end: compiles the invalid objects of the schema and reports objects invalid after the update which were
-     valid before. Everything is written to the log (logs\Update_<date>.txt next to this script).
+     valid before. Everything is written to the log Update_<date>.txt in the folder of the logs:
+     %LOCALAPPDATA%\Plansoft.org\UpdateDatabase (not next to this script - the installer puts it into Program Files,
+     where a user cannot write; -LogDir <folder> gives another folder). At the end (success or error) the full path
+     of the log is shown and the folder is opened in Explorer.
 
   Databases older than the last script before -Cutoff (default 2026.01.01) must be updated by hand first.
+  Oracle older than 21c: the automatic update stops before any change and lists the scripts to run by hand (exit code 3).
 
   Usage:  UpdateDatabase.bat   (or)   powershell -ExecutionPolicy Bypass -File UpdateDatabase.ps1
           [-Database localhost:1521/XEPDB1 (asked for when not given)] [-Owner PLANNER] [-Source GitHub|<folder updates>] [-Branch master]
           [-WhatIf]  (only shows what would be done)   [-NoBackup]  (no exp backup before the update)
+          [-LogDir <folder>]  (default %LOCALAPPDATA%\Plansoft.org\UpdateDatabase)
   The passwords are asked for (never written to files or logs).
 #>
 [CmdletBinding()]
@@ -49,7 +54,11 @@ if (-not $Database) {
   if (-not $Database) { $Database = 'localhost:1521/XEPDB1' }
 }
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-if (-not $LogDir) { $LogDir = Join-Path $scriptDir 'logs' }
+# the logs and the backups: in the profile of the user (Program Files is read only for users)
+if (-not $LogDir) {
+  if ($env:LOCALAPPDATA) { $LogDir = Join-Path $env:LOCALAPPDATA 'Plansoft.org\UpdateDatabase' }
+  else { $LogDir = Join-Path $scriptDir 'logs' }
+}
 $stamp   = Get-Date -Format 'yyyyMMdd_HHmmss'
 $workDir = Join-Path $LogDir ('Update_' + $stamp)
 $logFile = Join-Path $LogDir ('Update_' + $stamp + '.txt')
@@ -74,10 +83,17 @@ function Write-Log([string] $text, [string] $color = '') {
 function Write-LogRaw([string] $text) {
   [System.IO.File]::AppendAllText($logFile, $text + "`r`n", $utf8)
 }
+# the end of the update (success or error): the full path of the log, the folder of the log opened in Explorer
+function Exit-Update([int] $code) {
+  Write-Log ('Log: ' + $logFile)
+  if ([Environment]::UserInteractive) {
+    try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('/select,"' + $logFile + '"') } catch { }
+  }
+  exit $code
+}
 function Stop-Update([string] $text, [int] $code = 1) {
   Write-Log $text 'Red'
-  Write-Log ('Log: ' + $logFile)
-  exit $code
+  Exit-Update $code
 }
 
 function Get-Plain([System.Security.SecureString] $s) {
@@ -210,10 +226,31 @@ if ($skippedOld.Count -gt 0) {
 }
 if ($pending.Count -eq 0) {
   Write-Log ('The database is up to date (version ' + $current + ').') 'Green'
-  Write-Log ('Log: ' + $logFile)
-  exit 0
+  Exit-Update 0
 }
 Write-Log ('To run: ' + $pending.Count + ' script(s): ' + ($pending -join ', '))
+
+# 2026-12: the version of Oracle - the update scripts are written for Oracle 21c (containers CDB/PDB, DBMS_SQLSET,
+# FETCH FIRST ...). On an older Oracle a script could stop halfway and leave the database partly updated, so the
+# automatic update stops before any change and lists the scripts to run by hand. A version which cannot be read
+# does not stop the update.
+$oraVersion = @(Get-QueryLines $Owner "SELECT '##DBV ' || version FROM product_component_version WHERE product LIKE 'Oracle%' AND ROWNUM = 1;" |
+                ForEach-Object { $_.Substring(6).Trim() })
+$oraMajor = 0
+if ($oraVersion.Count -gt 0 -and $oraVersion[0] -match '^(\d+)\.') { $oraMajor = [int]$Matches[1] }
+if ($oraMajor -gt 0) { Write-Log ('Oracle: ' + $oraVersion[0]) } else { Write-Log 'Oracle: the version could not be read - the update goes on' 'Yellow' }
+if ($oraMajor -gt 0 -and $oraMajor -lt 21) {
+  Write-Log ('Automatic update is not possible: the database runs on Oracle ' + $oraVersion[0] + '. The update scripts are ' +
+             'prepared and tested for Oracle 21c or newer (they use e.g. containers CDB/PDB, DBMS_SQLSET, FETCH FIRST); ' +
+             'on an older version a script could stop halfway and leave the database partly updated. Nothing was changed.') 'Red'
+  Write-Log ('Update the database manually: run these scripts one by one, in this order, in SQL*Plus or SQL Developer ' +
+             'as ' + $Owner.ToUpper() + ' (a script with "CONNECT sys AS SYSDBA" asks for the password of SYS), from the folder ' +
+             $(if ($Source -eq 'GitHub') { 'cd/serverInstall/updates of https://github.com/' + $Repository + ' (' + $Branch + ')' } else { $Source }) +
+             ' - the subfolder Packages is needed too (@@Packages/...):') 'Yellow'
+  $i = 0
+  foreach ($n in $pending) { $i++; Write-Log ('  ' + $i + '. ' + $n) 'Yellow' }
+  Stop-Update ('Automatic update stopped: Oracle ' + $oraVersion[0] + ' is older than 21c - update the database manually (scripts listed above).') 3
+}
 
 # download / copy: the scripts to run and all the packages
 try {
@@ -290,8 +327,7 @@ if ($WhatIf) {
   }
   foreach ($s in $manualSteps) { Write-Log ('  To do manually: ' + $s) 'Yellow' }
   Write-Log 'Preview mode - nothing changed.' 'Green'
-  Write-Log ('Log: ' + $logFile)
-  exit 0
+  Exit-Update 0
 }
 
 # backup of the schema before the first script: exp, the same format as schema.dmp (imp ... FULL=Y)
@@ -409,5 +445,4 @@ $final = (@(Get-QueryLines $Owner "SELECT '##V ' || substr(name, 9, 10) FROM sys
 Write-Log ('Scripts run: ' + $ok + '. Database version: ' + $current + ' -> ' + $(if ($final) { $final.Substring(4).Trim() } else { '?' })) 'Green'
 foreach ($s in $manualSteps) { Write-Log ('To do manually: ' + $s) 'Yellow' }
 if ($status -eq 0) { Write-Log 'Update completed successfully.' 'Green' } else { Write-Log 'Update completed - check the invalid objects (above).' 'Red' }
-Write-Log ('Log: ' + $logFile)
-exit $status
+Exit-Update $status

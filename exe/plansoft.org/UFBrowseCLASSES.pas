@@ -120,6 +120,12 @@ type
     procedure BitBtn1Click(Sender: TObject);
   private
     { Private declarations }
+    // 2026-12: the progress bar of "Edytuj zestaw zajêæ" (massBegin / massStep before every change / massEnd)
+    massDone, massTotal : integer;
+    massTitle : string;
+    procedure massBegin(Sender : TObject; keyCount : integer);
+    procedure massStep;
+    procedure massEnd;
   public
    ClassesTableName : string[30];
    SkipRefresh : boolean;
@@ -146,7 +152,7 @@ var
 
 implementation
 
-uses DM, UUtilities, UUtilityParent, UFMain, UCommon, UFProgramSettings, UFormConfig;
+uses DM, UUtilities, UUtilityParent, UFMain, UCommon, UFProgramSettings, UFormConfig, UProgress;
 
 {$R *.DFM}
 
@@ -718,6 +724,29 @@ begin
  PPMassEdit.Popup(Point.X,Point.Y);
 end;
 
+// 2026-12: the progress bar of "Edytuj zestaw zajêæ": one step per change of one class (key x selected rows)
+procedure TFBrowseCLASSES.massBegin(Sender : TObject; keyCount : integer);
+begin
+  if Sender is TMenuItem then massTitle := StripHotkey(TMenuItem(Sender).Caption)
+                         else massTitle := 'Edycja zestawu zajêæ';
+  massDone  := 0;
+  massTotal := keyCount;
+  if Grid.SelectedRows.Count > 0 then massTotal := keyCount * Grid.SelectedRows.Count;
+  progressBegin(0, massTitle);
+end;
+
+procedure TFBrowseCLASSES.massStep;
+begin
+  inc(massDone);
+  if massTotal > 0 then
+    progressSet(round((massDone - 1) * 100 / massTotal), massTitle + ' (' + IntToStr(massDone) + ' z ' + IntToStr(massTotal) + ')');
+end;
+
+procedure TFBrowseCLASSES.massEnd;
+begin
+  progressEnd;
+end;
+
 procedure TFBrowseCLASSES.ActionLEC_ADDClick(Sender: TObject);
 Var KeyValues : String;
     KeyValue  : string;
@@ -728,21 +757,26 @@ begin
   KeyValue := '';
   If LECTURERSShowModalAsMultiSelect(KeyValues,'','0=0','') = mrOK Then Begin
     dmodule.CommitTrans;
+    massBegin(Sender, wordCount(KeyValues, [',']));
+    try
     //Dmodule.RollbackTrans: TFMain.modifyClass calls Dmodule.RollbackTranson on error
     for t := 1 to wordCount(KeyValues, [',']) do begin
       KeyValue := extractWord(t,KeyValues, [',']);
 
 			 if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachLec,keyValue,'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachLec,keyValue,'',successFlag,false); quickInsertMode := false;
        end;
 			 For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
         if successFlag = false then break;
 			  Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachLec,keyValue,'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachLec,keyValue,'',successFlag,false); quickInsertMode := false;
 			 End;
     end;
     Fmain.DeepRefreshImmediate('ActionLEC_ADDClick');
     BRefreshClick(nil);
+    finally
+      massEnd;
+    end;
   end;
 end;
 
@@ -757,21 +791,26 @@ begin
   KeyValue := '';
   If LECTURERSShowModalAsMultiSelect(KeyValues,'','0=0','') = mrOK Then Begin
     dmodule.CommitTrans;
+    massBegin(Sender, wordCount(KeyValues, [',']));
+    try
     //Dmodule.RollbackTrans: TFMain.modifyClass calls Dmodule.RollbackTranson on error
     for t := 1 to wordCount(KeyValues, [',']) do begin
       KeyValue := extractWord(t,KeyValues, [',']);
 
 			 if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteLec,keyValue,'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteLec,keyValue,'',successFlag,false); quickInsertMode := false;
        end;
 			 For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
         if successFlag = false then break;
 			  Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteLec,keyValue,'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteLec,keyValue,'',successFlag,false); quickInsertMode := false;
 			 End;
     end;
     Fmain.DeepRefreshImmediate('ActionLEC_DELClick');
     BRefreshClick(nil);
+    finally
+      massEnd;
+    end;
   end;
 end;
 
@@ -781,18 +820,23 @@ Var tgrid   : integer;
 begin
   successFlag := true;
   dmodule.CommitTrans;
+  massBegin(Sender, 1);
+  try
   //Dmodule.RollbackTrans: TFMain.modifyClass calls Dmodule.RollbackTranson on error
 
   if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteLec,'' {keyValue},'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteLec,'' {keyValue},'',successFlag,false); quickInsertMode := false;
   end;
   For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
         if successFlag = false then break;
 	      Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteLec,'' {keyValue},'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteLec,'' {keyValue},'',successFlag,false); quickInsertMode := false;
   End;
   Fmain.DeepRefreshImmediate('ActionLEC_DEL_ALLClick');
   BRefreshClick(nil);
+  finally
+    massEnd;
+  end;
 end;
 
 procedure TFBrowseCLASSES.ActionGRO_ADDClick(Sender: TObject);
@@ -805,20 +849,25 @@ begin
   KeyValue := '';
   If GROUPSShowModalAsMultiSelect(KeyValues,'','0=0','') = mrOK Then Begin
     dmodule.CommitTrans;
+    massBegin(Sender, wordCount(KeyValues, [',']));
+    try
     for t := 1 to wordCount(KeyValues, [',']) do begin
       KeyValue := extractWord(t,KeyValues, [',']);
 
 			 if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachGro,keyValue,'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachGro,keyValue,'',successFlag,false); quickInsertMode := false;
        end;
 			 For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
         if successFlag = false then break;
 			  Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachGro,keyValue,'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachGro,keyValue,'',successFlag,false); quickInsertMode := false;
 			 End;
     end;
     Fmain.DeepRefreshImmediate('ActionGRO_ADDClick');
     BRefreshClick(nil);
+    finally
+      massEnd;
+    end;
   end;
 end;
 
@@ -832,20 +881,25 @@ begin
   KeyValue := '';
   If GROUPSShowModalAsMultiSelect(KeyValues,'','0=0','') = mrOK Then Begin
     dmodule.CommitTrans;
+    massBegin(Sender, wordCount(KeyValues, [',']));
+    try
     for t := 1 to wordCount(KeyValues, [',']) do begin
       KeyValue := extractWord(t,KeyValues, [',']);
 
 			 if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteGro,keyValue,'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteGro,keyValue,'',successFlag,false); quickInsertMode := false;
        end;
 			 For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
         if successFlag = false then break;
 			  Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteGro,keyValue,'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteGro,keyValue,'',successFlag,false); quickInsertMode := false;
 			 End;
     end;
     Fmain.DeepRefreshImmediate('ActionGRO_DELClick');
     BRefreshClick(nil);
+    finally
+      massEnd;
+    end;
   end;
 end;
 
@@ -855,18 +909,23 @@ Var tgrid   : integer;
 begin
   successFlag := true;
   dmodule.CommitTrans;
+  massBegin(Sender, 1);
+  try
   //Dmodule.RollbackTrans: TFMain.modifyClass calls Dmodule.RollbackTranson on error
 
   if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteGro,'' {keyValue},'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteGro,'' {keyValue},'',successFlag,false); quickInsertMode := false;
   end;
   For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
         if successFlag = false then break;
 	      Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteGro,'' {keyValue},'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteGro,'' {keyValue},'',successFlag,false); quickInsertMode := false;
   End;
   Fmain.DeepRefreshImmediate('ActionGRO_DEL_ALLClick');
   BRefreshClick(nil);
+  finally
+    massEnd;
+  end;
 end;
 
 procedure TFBrowseCLASSES.ActionRES_ADDClick(Sender: TObject);
@@ -879,20 +938,25 @@ begin
   KeyValue := '';
   If ROOMSShowModalAsMultiSelect(dmodule.pResCatId0,'',KeyValues,'0=0','') = mrOK Then Begin
     dmodule.CommitTrans;
+    massBegin(Sender, wordCount(KeyValues, [',']));
+    try
     for t := 1 to wordCount(KeyValues, [',']) do begin
       KeyValue := extractWord(t,KeyValues, [',']);
 
 			 if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachRes,keyValue,'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachRes,keyValue,'',successFlag,false); quickInsertMode := false;
        end;
 			 For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
         if successFlag = false then break;
 			  Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachRes,keyValue,'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachRes,keyValue,'',successFlag,false); quickInsertMode := false;
 			 End;
     end;
     Fmain.DeepRefreshImmediate('ActionRES_ADDClick');
     BRefreshClick(nil);
+    finally
+      massEnd;
+    end;
   end;
 end;
 
@@ -906,20 +970,25 @@ begin
   KeyValue := '';
   If ROOMSShowModalAsMultiSelect(dmodule.pResCatId0,'',KeyValues,'0=0','') = mrOK Then Begin
     dmodule.CommitTrans;
+    massBegin(Sender, wordCount(KeyValues, [',']));
+    try
     for t := 1 to wordCount(KeyValues, [',']) do begin
       KeyValue := extractWord(t,KeyValues, [',']);
 
 			 if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteRes,keyValue,'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteRes,keyValue,'',successFlag,false); quickInsertMode := false;
        end;
 			 For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
         if successFlag = false then break;
 			  Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteRes,keyValue,'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteRes,keyValue,'',successFlag,false); quickInsertMode := false;
 			 End;
     end;
     Fmain.DeepRefreshImmediate('ActionRES_DELClick');
     BRefreshClick(nil);
+    finally
+      massEnd;
+    end;
   end;
 end;
 
@@ -929,18 +998,23 @@ Var tgrid   : integer;
 begin
   successFlag := true;
   dmodule.CommitTrans;
+  massBegin(Sender, 1);
+  try
   //Dmodule.RollbackTrans: TFMain.modifyClass calls Dmodule.RollbackTranson on error
 
   if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteRes,'' {keyValue},'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteRes,'' {keyValue},'',successFlag,false); quickInsertMode := false;
   end;
   For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
         if successFlag = false then break;
 	      Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteRes,'' {keyValue},'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteRes,'' {keyValue},'',successFlag,false); quickInsertMode := false;
   End;
   Fmain.DeepRefreshImmediate('ActionRES_DEL_ALLClick');
   BRefreshClick(nil);
+  finally
+    massEnd;
+  end;
 end;
 
 procedure TFBrowseCLASSES.ActionOWNER_ADDClick(Sender: TObject);
@@ -953,18 +1027,23 @@ begin
   If PLANNERSShowModalAsSelect(KeyValue,'0=0') = mrOK Then Begin
     KeyValue := DModule.SingleValue('SELECT NAME FROM PLANNERS WHERE ID='+KeyValue);
     dmodule.CommitTrans;
+    massBegin(Sender, 1);
+    try
 
 		 if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-      quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachOwner,keyValue,'',successFlag,false); quickInsertMode := false;
+      massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachOwner,keyValue,'',successFlag,false); quickInsertMode := false;
      end;
 		 For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
       if successFlag = false then break;
 		  Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-      quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachOwner,keyValue,'',successFlag,false); quickInsertMode := false;
+      massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clAttachOwner,keyValue,'',successFlag,false); quickInsertMode := false;
 		 End;
 
     Fmain.DeepRefreshImmediate('ActionOWNER_ADDClick');
     BRefreshClick(nil);
+    finally
+      massEnd;
+    end;
   end;
 end;
 
@@ -976,17 +1055,22 @@ Var tgrid   : integer;
 begin
   successFlag := true;
   dmodule.CommitTrans;
+  massBegin(Sender, 1);
+  try
 
   if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteOwner,'' {keyValue},'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteOwner,'' {keyValue},'',successFlag,false); quickInsertMode := false;
   end;
   For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
         if successFlag = false then break;
 	      Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-        quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteOwner,'' {keyValue},'',successFlag,false); quickInsertMode := false;
+        massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clDeleteOwner,'' {keyValue},'',successFlag,false); quickInsertMode := false;
   End;
   Fmain.DeepRefreshImmediate('ActionOWNER_DELClick');
   BRefreshClick(nil);
+  finally
+    massEnd;
+  end;
 end;
 
 procedure TFBrowseCLASSES.ActionSUB_CHANGEClick(Sender: TObject);
@@ -999,18 +1083,23 @@ begin
   If SUBJECTSShowModalAsSelect(KeyValue,'') = mrOK Then Begin
     KeyValueDsp := dmodule.SingleValue('select name from subjects where id='+keyValue);
     dmodule.CommitTrans;
+    massBegin(Sender, 1);
+    try
 
 		 if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-      quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeSub,keyValue,keyValueDsp,successFlag,false); quickInsertMode := false;
+      massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeSub,keyValue,keyValueDsp,successFlag,false); quickInsertMode := false;
      end;
 		 For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
       if successFlag = false then break;
 		  Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-      quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeSub,keyValue,keyValueDsp,successFlag,false); quickInsertMode := false;
+      massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeSub,keyValue,keyValueDsp,successFlag,false); quickInsertMode := false;
 		 End;
 
     Fmain.DeepRefreshImmediate('ActionSUB_CHANGEClick');
     BRefreshClick(nil);
+    finally
+      massEnd;
+    end;
   end;
 end;
 
@@ -1024,18 +1113,23 @@ begin
   If FORMSShowModalAsSelect(KeyValue,'') = mrOK Then Begin
     KeyValueDsp := dmodule.SingleValue('select name||''(''||abbreviation||'')'' from forms where id='+keyValue);
     dmodule.CommitTrans;
+    massBegin(Sender, 1);
+    try
 
 		 if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-      quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeFor,keyValue,keyValueDsp,successFlag,false); quickInsertMode := false;
+      massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeFor,keyValue,keyValueDsp,successFlag,false); quickInsertMode := false;
      end;
 		 For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
       if successFlag = false then break;
 		  Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-      quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeFor,keyValue,keyValueDsp,successFlag,false); quickInsertMode := false;
+      massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeFor,keyValue,keyValueDsp,successFlag,false); quickInsertMode := false;
 		 End;
 
     Fmain.DeepRefreshImmediate('ActionFOR_CHANGEClick');
     BRefreshClick(nil);
+    finally
+      massEnd;
+    end;
   end;
 end;
 
@@ -1048,18 +1142,23 @@ begin
   KeyValue := '';
   If FIN_LOOKUP_VALUESShowModalAsMultiselectExt(FProgramSettings.getClassDescPlural(1),KeyValue) = mrOK Then Begin
     dmodule.CommitTrans;
+    massBegin(Sender, 1);
+    try
 
 		 if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-      quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeDesc1,keyValue,'',successFlag,false); quickInsertMode := false;
+      massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeDesc1,keyValue,'',successFlag,false); quickInsertMode := false;
      end;
 		 For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
       if successFlag = false then break;
 		  Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-      quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeDesc1,keyValue,'',successFlag,false); quickInsertMode := false;
+      massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeDesc1,keyValue,'',successFlag,false); quickInsertMode := false;
 		 End;
 
     Fmain.DeepRefreshImmediate('ActionDESC1_CHANGEClick');
     BRefreshClick(nil);
+    finally
+      massEnd;
+    end;
   end;
 end;
 
@@ -1072,18 +1171,23 @@ begin
   KeyValue := '';
   If FIN_LOOKUP_VALUESShowModalAsMultiselectExt(FProgramSettings.getClassDescPlural(2),KeyValue) = mrOK Then Begin
     dmodule.CommitTrans;
+    massBegin(Sender, 1);
+    try
 
 		 if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-      quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeDesc2,keyValue,'',successFlag,false); quickInsertMode := false;
+      massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeDesc2,keyValue,'',successFlag,false); quickInsertMode := false;
      end;
 		 For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
       if successFlag = false then break;
 		  Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-      quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeDesc2,keyValue,'',successFlag,false); quickInsertMode := false;
+      massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeDesc2,keyValue,'',successFlag,false); quickInsertMode := false;
 		 End;
 
     Fmain.DeepRefreshImmediate('ActionDESC2_CHANGEClick');
     BRefreshClick(nil);
+    finally
+      massEnd;
+    end;
   end;
 end;
 
@@ -1096,18 +1200,23 @@ begin
   If ColorDialog1.Execute Then Begin
     KeyValue := intToStr(ColorDialog1.Color);
     dmodule.CommitTrans;
+    massBegin(Sender, 1);
+    try
 
 		 if (Grid.SelectedRows.Count = 0) and (successFlag = true) then begin
-      quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeCColor,keyValue,'',successFlag,false); quickInsertMode := false;
+      massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeCColor,keyValue,'',successFlag,false); quickInsertMode := false;
      end;
 		 For tgrid := 0 To Grid.SelectedRows.Count - 1 Do Begin
       if successFlag = false then break;
 		  Query.Bookmark := Grid.SelectedRows.Items[tgrid];
-      quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeCColor,keyValue,'',successFlag,false); quickInsertMode := false;
+      massStep; quickInsertMode := true; Fmain.modifyClass(Query.FieldByName('ID').AsString,0,0,0,0,clChangeCColor,keyValue,'',successFlag,false); quickInsertMode := false;
 		 End;
 
     Fmain.DeepRefreshImmediate('ActionCOLOR_CHANGEClick');
     BRefreshClick(nil);
+    finally
+      massEnd;
+    end;
   end;
 end;
 

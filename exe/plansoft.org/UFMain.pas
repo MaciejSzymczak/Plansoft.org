@@ -1173,14 +1173,14 @@ type
     function  modifyClass   (classId : string; //provide either classId OR col, row.
                              col, row, deltaX, deltaY : integer;
                              operation : integer;
-                             keyValues : shortString;                // applies to clAttach* only
+                             keyValues : string;                     // applies to clAttach* only (2026-12: was shortString - long lists cut)
                              keyValueDsp : shortString;
                              var succesFlag : boolean;              // succesFlag = false means modification was not allowed, but go on
                              const exitIfAnyExists : boolean = true // applies to clAttach* only
                              ) : boolean;                           // result = false means error
     procedure modifyClasses ( deltaX, deltaY : integer;  // applies to clMove, clCopy, clPaste
                               operation : integer;
-                              keyValue : shortString;
+                              keyValue : string;  // 2026-12: was shortString - a list of many ids was cut at 255 characters
                               keyValueDsp : shortString;
                               const exitIfAnyExists : boolean = true  );
       //funkcje szczegolowe ( korzystaja z funkcji generycznych )
@@ -5701,6 +5701,12 @@ Var KeyValues : String;
 begin
   KeyValue := '';
   If LECTURERSShowModalAsMultiSelect(KeyValues,'','0=0','') = mrOK Then Begin
+    // 2026-12: "Gdy nie ma" - all the chosen objects in one change: the condition "the class has none yet" is checked
+    // once, before attaching. One change per object (as before) attached only the first one - for the next ones
+    // the class already had the first one, so "Gdy nie ma" skipped them.
+    if exitIfAnyExists then
+      modifyClasses(0,0,clAttachLec,StringReplace(KeyValues, ',', ';', [rfReplaceAll]),'', true)
+    else
     for t := 1 to wordCount(KeyValues, [',']) do begin
       KeyValue := extractWord(t,KeyValues, [',']);
       modifyClasses(0,0,clAttachLec,KeyValue,'', exitIfAnyExists);
@@ -5717,6 +5723,15 @@ begin
   KeyValue := '';
   If GROUPSShowModalAsMultiSelect(KeyValues,'','0=0','') = mrOK Then
   Begin
+    // 2026-12: "Gdy nie ma" - all the chosen objects in one change: the condition "the class has none yet" is checked
+    // once, before attaching. One change per object (as before) attached only the first one - for the next ones
+    // the class already had the first one, so "Gdy nie ma" skipped them.
+    if exitIfAnyExists then begin
+      // more than one object - the same licence check as in the loop below (without it: the first object only)
+      if (wordCount(KeyValues, [',']) > 1) and not elementEnabled('"Operacje grupowe-wiele zasobów"','2018.07.07', false) then
+        KeyValues := extractWord(1, KeyValues, [',']);
+      modifyClasses(0,0,clAttachGro,StringReplace(KeyValues, ',', ';', [rfReplaceAll]),'', true);
+    end else
     for t := 1 to wordCount(KeyValues, [',']) do begin
       KeyValue := extractWord(t,KeyValues, [',']);
       modifyClasses(0,0,clAttachGro,KeyValue,'', exitIfAnyExists);
@@ -5734,6 +5749,15 @@ begin
   KeyValue := '';
   If ROOMSShowModalAsMultiSelect(dmodule.pResCatId0,'',KeyValues,'0=0','') = mrOK Then
   Begin
+    // 2026-12: "Gdy nie ma" - all the chosen objects in one change: the condition "the class has none yet" is checked
+    // once, before attaching. One change per object (as before) attached only the first one - for the next ones
+    // the class already had the first one, so "Gdy nie ma" skipped them.
+    if exitIfAnyExists then begin
+      // more than one object - the same licence check as in the loop below (without it: the first object only)
+      if (wordCount(KeyValues, [',']) > 1) and not elementEnabled('"Operacje grupowe-wiele zasobów"','2018.07.07', false) then
+        KeyValues := extractWord(1, KeyValues, [',']);
+      modifyClasses(0,0,clAttachRes,StringReplace(KeyValues, ',', ';', [rfReplaceAll]),'', true);
+    end else
     for t := 1 to wordCount(KeyValues, [',']) do begin
       KeyValue := extractWord(t,KeyValues, [',']);
       modifyClasses(0,0,clAttachRes,KeyValue,'', exitIfAnyExists);
@@ -6150,6 +6174,13 @@ Function TReservationsCache.IsReserved(TS: TTimeStamp; Zajecia : Integer) : Stri
 Var t1 : Integer;
 begin
  t1 := TS.Date - FirstDay;
+ // 2026-12: a cell outside the period of the cache - e.g. the grid of the previous period (8 hours, other dates)
+ // painted after the cache was loaded for a new period (7 hours): "Range check error" in the batch export.
+ // Such a cell is not reserved (the same check as TClassBySubjectCache.GetClasses).
+ if (t1 < 0) or (t1 > High(Storage)) or (Zajecia < 1) or (Zajecia > MaxHours) then begin
+   Result := '';
+   exit;
+ end;
  Result := Storage[t1][Zajecia];
 end;
 
@@ -6164,6 +6195,7 @@ procedure TReservationsCache.Invert(TS: TTimeStamp; Zajecia: Integer);
 Var t1 : Integer;
 begin
  t1 := TS.Date - FirstDay;
+ if (t1 < 0) or (t1 > High(Storage)) or (Zajecia < 1) or (Zajecia > MaxHours) then exit; // 2026-12: see IsReserved
  If Storage[t1][Zajecia]<>''
    Then Begin
      DModule.SQL('DELETE FROM HOLIDAY_DAYS WHERE DAY= '+TSDateToOracle(TS)+' AND HOUR='+IntToStr(Zajecia)+' AND PER_ID='+PER_ID);
@@ -8586,35 +8618,72 @@ Var xp, yp  : Integer;
     sqlText : string;
     syncDays : TDayList;
     d        : Integer;
+    cellDays, cellHours : array of Integer;
+    n, i, minDay : Integer;
+    cellText : string;
     function getSelectedAreaDesc : string;
     begin
       with grid do
         result := inttoStr(Selection.Left)+'-'+inttoStr(Selection.Right)+':'+inttoStr(Selection.Top)+'-'+inttoStr(Selection.Bottom)
                   + iif(withSyncWeeks, '+S', '');
     end;
+    procedure addCell(day, hour : Integer);
+    begin
+      if n > High(cellDays) then begin
+        SetLength(cellDays, 2 * n + 64);
+        SetLength(cellHours, 2 * n + 64);
+      end;
+      cellDays[n]  := day;
+      cellHours[n] := hour;
+      inc(n);
+    end;
 begin
     syncDays := nil;
     if currSelectedArea = getSelectedAreaDesc then exit;
-    sqlText :=
-     'begin ' + cr +
-     '  delete from tmp_selected_dates where sessionid = userenv(''SESSIONID'') or created < sysdate - 7; '  + cr;
+
+    // 2026-12: the selected cells (and the days of the synchronized weeks)
+    n := 0;
     With grid Do
     For xp:=Selection.Left To Selection.Right Do
      For yp:=Selection.Top To Selection.Bottom Do
       If convertGrid.ColRowToDate(AObjectId, TS,Zajecia,xp,yp)=ConvClass Then begin
-        sqlText := sqlText +  '  insert into tmp_selected_dates (day,hour) values (:DAY, :HOUR); '  + cr;
-        sqlText := replace(sqlText,':DAY' , uutilityParent.DateTimeToOracle( TimeStampTodateTime(TS) )  );
-        sqlText := replace(sqlText,':HOUR', intToStr(Zajecia)                                           );
+        addCell(TS.Date, Zajecia);
         if withSyncWeeks then begin
           syncDays := weekSyncDays(TS.Date, Zajecia);
-          for d := 0 to High(syncDays) do
-            sqlText := sqlText + '  insert into tmp_selected_dates (day,hour) values ('+
-                       uutilityParent.DateTimeToOracle(TimeStampTodateTime(dayToTimeStamp(syncDays[d])))+', '+intToStr(Zajecia)+'); ' + cr;
+          for d := 0 to High(syncDays) do addCell(syncDays[d], Zajecia);
         end;
       end;
+
+    // 2026-12: was one INSERT per cell in the block - for a selection of a semester (thousands of cells) Oracle compiled
+    // a huge block every time (the text differs for every selection): ~5 s. Now a small block, the cells packed in
+    // a text "DDDDHH" (days from the first selected day, hour), unpacked by the database: ~0.1 s. The same rows.
+    minDay := DateTimeToTimeStamp(Date).Date;
+    for i := 0 to n - 1 do
+      if (i = 0) or (cellDays[i] < minDay) then minDay := cellDays[i];
+
+    sqlText :=
+     'declare' + cr +
+     '  base date default ' + uutilityParent.DateTimeToOracle(TimeStampToDateTime(dayToTimeStamp(minDay))) + ';' + cr +
+     '  procedure ins(p varchar2) is' + cr +
+     '  begin' + cr +
+     '    for i in 0 .. length(p) / 6 - 1 loop' + cr +
+     '      insert into tmp_selected_dates (day,hour) values (base + to_number(substr(p, i*6+1, 4)), to_number(substr(p, i*6+5, 2)));' + cr +
+     '    end loop;' + cr +
+     '  end;' + cr +
+     'begin ' + cr +
+     '  delete from tmp_selected_dates where sessionid = userenv(''SESSIONID'') or created < sysdate - 7; '  + cr;
+    cellText := '';
+    for i := 0 to n - 1 do begin
+      cellText := cellText + FormatFloat('0000', cellDays[i] - minDay) + FormatFloat('00', cellHours[i]);
+      if (Length(cellText) >= 6000) or (i = n - 1) then begin  // a literal of PL/SQL - max 32767 characters
+        sqlText := sqlText + '  ins(''' + cellText + ''');' + cr;
+        cellText := '';
+      end;
+    end;
     sqlText := sqlText +  '  select count(1) into planner_utils.classes_selected_count from tmp_selected_dates where sessionid = userenv(''SESSIONID'');' + cr;
     sqlText := sqlText +  'end;';
     //SError( sqlText );
+    Dmodule.QWork.ParamCheck := false; // no parameters of the program in the block (DModule.SQL sets it back)
     dmodule.SQL( sqlText );
     currSelectedArea := getSelectedAreaDesc;
 end;

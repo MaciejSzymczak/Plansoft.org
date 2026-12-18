@@ -3,6 +3,13 @@
 ## Instalacja u klienta (automatycznie)
 
 Uruchom `cd/serverInstall/UpdateDatabase.bat` (na serwerze bazy danych albo na komputerze z SQL*Plus).
+Instalator programu (`exe/plansoft.org/install.nsi`) kopiuje oba pliki do `<folder programu>\UpdateDatabase`
+i dodaje w menu Start (Planowanie) skróty „Aktualizacja bazy danych” i „Logi aktualizacji bazy”.
+
+Logi i kopie zapasowe są zapisywane w `%LOCALAPPDATA%\Plansoft.org\UpdateDatabase` (nie w Program Files – tam
+zwykły użytkownik nie może pisać); inny folder: `-LogDir <folder>`. Na końcu (po sukcesie i po błędzie) program
+wypisuje pełną ścieżkę logu i otwiera jego folder w Eksploratorze.
+
 Program:
 
 1. pyta o adres bazy (domyślnie `localhost:1521/XEPDB1`) i hasło użytkownika PLANNER, a jeśli skrypt tego
@@ -10,21 +17,26 @@ Program:
 2. odczytuje wersję bazy (`select * from system_parameters where name like 'VERSION%' order by name desc`);
 3. pobiera z GitHub skrypty nowsze niż wersja bazy oraz wszystkie pakiety (`Packages`);
 4. przed pierwszym skryptem robi kopię zapasową schematu programem `exp` – plik `planner.dmp` w folderze
-   `logs\Update_<data>` (format jak `schema.dmp`; odtworzenie do pustego schematu:
+   `Update_<data>` folderu logów (format jak `schema.dmp`; odtworzenie do pustego schematu:
    `imp PLANNER/<hasło>@<baza> FILE=planner.dmp FULL=Y`); nieudana kopia przerywa aktualizację;
 5. wykonuje skrypty po kolei (według daty w nazwie pliku), a po każdym poprawnym skrypcie zapisuje jego wersję;
 6. na końcu kompiluje nieprawidłowe obiekty i zgłasza te, które przestały być prawidłowe;
-7. zapisuje log `logs\Update_<data>.txt` – potwierdzenie wykonania wszystkich operacji.
+7. zapisuje log `Update_<data>.txt` w folderze logów – potwierdzenie wykonania wszystkich operacji.
 
 Błąd w skrypcie przerywa aktualizację, a wersja tego skryptu nie jest zapisywana – po usunięciu przyczyny
 wystarczy uruchomić aktualizację ponownie. Błędy typu „obiekt już istnieje” (ORA-00955, ORA-01430 itp.) są tylko
 ostrzeżeniami.
 
 Opcje: `-WhatIf` (tylko podgląd), `-NoBackup` (bez kopii zapasowej `exp`), `-Source <folder updates>` (skrypty z dysku zamiast z GitHub),
-`-Database`, `-Owner`, `-SqlPlus <ścieżka do sqlplus.exe>`.
+`-Database`, `-Owner`, `-SqlPlus <ścieżka do sqlplus.exe>`, `-LogDir <folder logów>`.
 
 Automatyczna aktualizacja obsługuje bazy od wersji ostatniego skryptu przed 2026.01 (2025.12.26). Starszą bazę
 trzeba najpierw zaktualizować ręcznie.
+
+Automatyczna aktualizacja wymaga Oracle 21c lub nowszego. Na starszym Oracle (np. 11g, 18c, 19c) program zatrzymuje się
+przed jakąkolwiek zmianą i wypisuje skrypty do uruchomienia ręcznie, po kolei (SQL*Plus / SQL Developer, jako PLANNER,
+z folderu `updates` razem z podfolderem `Packages`). Skrypty są przygotowane i testowane dla 21c (kontenery CDB/PDB,
+DBMS_SQLSET, FETCH FIRST) - na starszej wersji mogłyby przerwać się w połowie.
 
 ## Zasady pisania skryptów (konieczne do automatycznej instalacji)
 

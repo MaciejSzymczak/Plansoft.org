@@ -729,11 +729,16 @@ inherited FBrowseORG_UNITS: TFBrowseORG_UNITS
         Height = 89
         Lines.Strings = (
           'begin'
+          
+            '-- 2026-12: a dot in CODE breaks SYS_CONNECT_BY_PATH (ORA-30004) ' +
+            '- dots replaced by chr(1) for the path and back; max 500 = STRUC' +
+            'T_CODE'
           'insert into helper2 (id, desc2)'
           '  select id,struct_code_C  from ('
+          '  select level, id, name, code, struct_code,'
           
-            '  select level, id, name, code, struct_code, substr(sys_connect_' +
-            'by_path(code, '#39'.'#39'),2,6500) struct_code_C'
+            '         substr(replace(sys_connect_by_path(replace(code, '#39'.'#39', ch' +
+            'r(1)), '#39'.'#39'), chr(1), '#39'.'#39'), 2, 500) struct_code_C'
           '  from org_units'
           '  start  with parent_id is null'
           '  connect by prior id=parent_id  '

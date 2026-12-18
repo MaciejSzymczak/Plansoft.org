@@ -90,6 +90,12 @@ Section "Planowanie (wymagane)"
   SetOutPath $INSTDIR\TrickSQL\ConfigFiles\Plansoft\Dotacje
   File "TrickSQL\ConfigFiles\Plansoft\Dotacje\*"
 
+  ; Automatic update of the database (logs: %LOCALAPPDATA%\Plansoft.org\UpdateDatabase, not Program Files)
+  SetOutPath $INSTDIR\UpdateDatabase
+  File "..\..\cd\serverInstall\UpdateDatabase.bat"
+  File "..\..\cd\serverInstall\UpdateDatabase.ps1"
+  SetOutPath $INSTDIR
+
   ; Write the installation path into the registry
   WriteRegStr HKLM SOFTWARE\Planowanie "Install_Dir" "$INSTDIR"
   
@@ -142,6 +148,12 @@ Section "Skróty w menu startowym"
   CreateShortCut "$SMPROGRAMS\Planowanie\Plansoft.org.lnk" "$INSTDIR\Planowanie.exe" "" "$INSTDIR\Planowanie.exe" 0
   CreateShortCut "$SMPROGRAMS\Planowanie\PrzedluzenieWaznosci.lnk" "$INSTDIR\PrzedluzenieWaznosci.exe" "" "$INSTDIR\PrzedluzenieWaznosci.exe" 0
   CreateShortCut "$SMPROGRAMS\Planowanie\Uninstall.lnk" "$INSTDIR\uninstall.exe" "" "$INSTDIR\uninstall.exe" 0
+  ; automatic update of the database and the folder of its logs (the same folder as in UpdateDatabase.ps1)
+  SetOutPath $INSTDIR\UpdateDatabase
+  CreateShortCut "$SMPROGRAMS\Planowanie\Aktualizacja bazy danych.lnk" "$INSTDIR\UpdateDatabase\UpdateDatabase.bat"
+  CreateDirectory "$LOCALAPPDATA\Plansoft.org\UpdateDatabase"
+  CreateShortCut "$SMPROGRAMS\Planowanie\Logi aktualizacji bazy.lnk" "$LOCALAPPDATA\Plansoft.org\UpdateDatabase"
+  SetOutPath $INSTDIR
   
 SectionEnd
 
@@ -182,6 +194,7 @@ Section "Uninstall"
   ; Remove files and uninstaller
   Delete $INSTDIR\*
   Delete $INSTDIR\graph\*
+  Delete $INSTDIR\UpdateDatabase\*
   Delete $INSTDIR\TrickSQL\*
   Delete $INSTDIR\TrickSQL\ConfigFiles\*
   Delete $INSTDIR\TrickSQL\ConfigFiles\Plansoft\Dotacje\*
@@ -200,6 +213,7 @@ Section "Uninstall"
   RMDir "$INSTDIR\TrickSQL\ConfigFiles\"
   RMDir "$INSTDIR\TrickSQL\"
   RMDir "$INSTDIR\graph\"
+  RMDir "$INSTDIR\UpdateDatabase\"
   RMDir "$INSTDIR"
 
 SectionEnd

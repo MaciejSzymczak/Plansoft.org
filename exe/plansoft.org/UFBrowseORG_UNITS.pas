@@ -269,10 +269,21 @@ begin
   If LookupWindow(false, DModule.ADOConnection, 'ORG_UNITS','','SUBSTR(NAME ||'' (''||STRUCT_CODE||'')'',1,63)','NAZWA I KOD STRUKTURY','NAME','0=0','',ID) = mrOK Then Query.FieldByName('PARENT_ID').AsString := ID;
 end;
 
+// recalculation of STRUCT_CODE (the path of the codes from the root) of all units.
+// 2026-12: an error here must not block closing the window - before, the exception in FormClose kept the window open
+// and every attempt to close it showed the error again (the program looked frozen)
 procedure TFBrowseORG_UNITS.FormClose(Sender: TObject;
   var Action: TCloseAction);
 begin
-  Dmodule.SQL2( checkdb.Lines.Text );
+  try
+    Dmodule.SQL2( checkdb.Lines.Text );
+  except
+    on E:Exception do begin
+      fmain.wlog('ORG_UNITS checkdb: ' + E.Message);
+      SError('Nie uda³o siê przeliczyæ kodów struktury jednostek organizacyjnych. Okno zostanie zamkniête.' + cr +
+             'Przeka¿ treœæ tego komunikatu serwisowi technicznemu.' + cr + cr + E.Message);
+    end;
+  end;
 end;
 
 end.

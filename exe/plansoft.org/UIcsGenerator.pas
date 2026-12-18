@@ -13,7 +13,7 @@ implementation
 
 Uses Windows, Messages,  UFProgramSettings, UUtilityParent,
   SysUtils, Classes, Graphics, Controls,  Dialogs, ADODB, DM, UFSettings
-  ,UFormConfig, StdCtrls, Buttons, ExtCtrls, StrHlder, ComCtrls, ufmain, uutilities, UCommon, AutoCreate, UFWWWGenerator;
+  ,UFormConfig, StdCtrls, Buttons, ExtCtrls, StrHlder, ComCtrls, ufmain, uutilities, UCommon, AutoCreate, UFWWWGenerator, UProgress;
 
 
 // telefon: kolumny tabeli jedna pod drug¹, ka¿da pod swoim nag³ówkiem (wiersze tabeli "rozpuszczone" - display: contents,
@@ -181,6 +181,7 @@ end;
     var queryClasses : tadoquery;
         outf : textFile;
         Class_ : TClass_;
+        icsDone, icsTotal : integer; // 2026-12: the progress bar - calendars ready / all
 
         // ------------------------------------------------------
        procedure write(m : string);
@@ -464,6 +465,12 @@ end;
           If pExportChecked Then Begin
             for resIndex := 0 to presourceList.Count - 1 do begin
               if presourceList.Checked[resIndex] then begin
+                // 2026-12: the progress bar and the step for the diagnostics of the batch export
+                wwwDiagStep := 'kalendarz ICS: ' + presourceList.Items[resIndex];
+                if icsTotal > 0 then
+                  progressSet(round(icsDone * 100 / icsTotal), 'Tworzenie kalendarzy ICS (' + IntToStr(icsDone + 1) + ' z ' +
+                              IntToStr(icsTotal) + '): ' + presourceList.Items[resIndex]);
+                inc(icsDone);
 
                 try
                   AssignFile(outf, Folder+'\' + StringToValidFileName(presourceList.Items[resIndex])+'.ics');
@@ -650,7 +657,20 @@ end;
           end;
         end;
 
+    // 2026-12: the progress bar - the number of calendars (checked items of the exported lists)
+    function checkedCount(exportChecked : boolean; L : TCheckListBox) : integer;
+    var t : integer;
     begin
+      result := 0;
+      if exportChecked then
+        for t := 0 to L.Count - 1 do if L.Checked[t] then inc(result);
+    end;
+
+    begin
+      icsDone  := 0;
+      icsTotal := checkedCount(GroupsChecked, GList) + checkedCount(ResourcesChecked, RList) + checkedCount(LecturersChecked, LList);
+      progressBegin(0, 'Tworzenie kalendarzy ICS');
+      try
       queryClasses := tadoquery.Create(self);
 
       if (getCode (FSettings.GD1)='NONE') or (getCode (FSettings.RD1)='NONE') or (getCode (FSettings.LD1)='NONE') then
@@ -667,6 +687,9 @@ end;
       end;
       //setStatus('');
       queryClasses.Free;
+      finally
+        progressEnd;
+      end;
     end;
 
 

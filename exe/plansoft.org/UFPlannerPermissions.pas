@@ -240,6 +240,8 @@ begin
 end;
 
 
+// 2026-12: ORGUNI_ID=ORG_UNITS.ID(+) - also records without an organizational unit (or with a deleted one);
+// before, an inner join hid them and their permissions could not be set
 procedure TFPlannerPermissions.LoadGrid(tabName : String);
 Var x, y : Integer;
     ORGUNI_IDFilter : String;
@@ -351,7 +353,7 @@ begin
 
    if mainPage.ActivePage=TabSheetLEC then begin
     dispLog (3,'FplannerPermissions : LECTURERS');
-    OPENSQL2('SELECT LECTURERS.ID, '+sql_LECNAMEORG+' NAME FROM LECTURERS, ORG_UNITS where ORGUNI_ID=ORG_UNITS.ID and LECTURERS.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_LEC_SEARCH, getRowSearch)+' ORDER BY LAST_NAME, FIRST_NAME');
+    OPENSQL2('SELECT LECTURERS.ID, '+sql_LECNAMEORG+' NAME FROM LECTURERS, ORG_UNITS where ORGUNI_ID=ORG_UNITS.ID(+) and LECTURERS.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_LEC_SEARCH, getRowSearch)+' ORDER BY LAST_NAME, FIRST_NAME');
     LGrid.RowCount := QWork2.RecordCount+1;
     y := 1;
     QWork2.First;
@@ -389,7 +391,7 @@ begin
 
    if mainPage.ActivePage=TabSheetGRO then begin
     dispLog (5, 'FplannerPermissions : GROUPS');
-    OPENSQL2('SELECT GROUPS.ID, '+sql_GRONAMEORG+' NAME FROM GROUPS, ORG_UNITS where ORGUNI_ID=ORG_UNITS.ID and GROUPS.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_GRO_SEARCH, getRowSearch)+' ORDER BY '+sql_GRONAME);
+    OPENSQL2('SELECT GROUPS.ID, '+sql_GRONAMEORG+' NAME FROM GROUPS, ORG_UNITS where ORGUNI_ID=ORG_UNITS.ID(+) and GROUPS.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_GRO_SEARCH, getRowSearch)+' ORDER BY '+sql_GRONAME);
     GGrid.RowCount := QWork2.RecordCount+1;
     y := 1;
     QWork2.First;
@@ -408,7 +410,7 @@ begin
 
    if mainPage.ActivePage=TabSheetRES then begin
     dispLog (6, 'FplannerPermissions : ROOMS');
-    OPENSQL2('SELECT rooms.ID, '+sql_ResCat0NAMEROMORG+' FROM ROOMS, ORG_UNITS where ORGUNI_ID=ORG_UNITS.ID and rooms.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_ROM_SEARCH, getRowSearch)+' ORDER BY '+sql_ResCat0NAMEROMORG);
+    OPENSQL2('SELECT rooms.ID, '+sql_ResCat0NAMEROMORG+' FROM ROOMS, ORG_UNITS where ORGUNI_ID=ORG_UNITS.ID(+) and rooms.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_ROM_SEARCH, getRowSearch)+' ORDER BY '+sql_ResCat0NAMEROMORG);
     RGrid.RowCount := QWork2.RecordCount+1;
     y := 1;
     QWork2.First;
@@ -427,7 +429,7 @@ begin
 
    if mainPage.ActivePage=TabSheetSUB then begin
     dispLog (7, 'FplannerPermissions : SUBJECTS');
-    OPENSQL2('SELECT SUBJECTS.ID, '+sql_SUBNAMEORG+' FROM SUBJECTS, ORG_UNITS  where ORGUNI_ID=ORG_UNITS.ID and SUBJECTS.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_SUB_SEARCH, getRowSearch)+' ORDER BY '+sql_SUBNAMEORG);
+    OPENSQL2('SELECT SUBJECTS.ID, '+sql_SUBNAMEORG+' FROM SUBJECTS, ORG_UNITS  where ORGUNI_ID=ORG_UNITS.ID(+) and SUBJECTS.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_SUB_SEARCH, getRowSearch)+' ORDER BY '+sql_SUBNAMEORG);
     SubGrid.RowCount := QWork2.RecordCount+1;
     y := 1;
     QWork2.First;
@@ -485,17 +487,17 @@ begin
   End;
 
   dispLog (10, 'FplannerPermissions : before LoadCells');
-  if mainPage.ActivePage=TabSheetLEC then LoadCells('LEC', LGrid  ,'lec_id in (SELECT LECTURERS.ID FROM LECTURERS , ORG_UNITS where ORGUNI_ID=ORG_UNITS.ID and LECTURERS.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_LEC_SEARCH, getRowSearch)+')');
+  if mainPage.ActivePage=TabSheetLEC then LoadCells('LEC', LGrid  ,'lec_id in (SELECT LECTURERS.ID FROM LECTURERS , ORG_UNITS where ORGUNI_ID=ORG_UNITS.ID(+) and LECTURERS.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_LEC_SEARCH, getRowSearch)+')');
   dispLog (11, 'FplannerPermissions : before LoadCells');
   if mainPage.ActivePage=TabSheetPER then LoadCells('PER', PERGrid,'per_id in (SELECT ID FROM PERIODS   where id>0 and '+PER_ORGUNI_IDFilter+' and '+buildFilter(sql_PER_SEARCH, getRowSearch)+')');
   dispLog (12, 'FplannerPermissions : before LoadCells');
-  if mainPage.ActivePage=TabSheetGRO then LoadCells('GRO', GGrid  ,'gro_id in (SELECT GROUPS.ID FROM GROUPS, ORG_UNITS where ORGUNI_ID=ORG_UNITS.ID and GROUPS.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_GRO_SEARCH, getRowSearch)+')');
+  if mainPage.ActivePage=TabSheetGRO then LoadCells('GRO', GGrid  ,'gro_id in (SELECT GROUPS.ID FROM GROUPS, ORG_UNITS where ORGUNI_ID=ORG_UNITS.ID(+) and GROUPS.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_GRO_SEARCH, getRowSearch)+')');
   dispLog (13, 'FplannerPermissions : before LoadCells');
-  if mainPage.ActivePage=TabSheetRES then LoadCells('ROM', RGrid  ,'rom_id in (SELECT ROOMS.ID FROM ROOMS, ORG_UNITS where ORGUNI_ID=ORG_UNITS.ID and rooms.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_ROM_SEARCH, getRowSearch)+')');
+  if mainPage.ActivePage=TabSheetRES then LoadCells('ROM', RGrid  ,'rom_id in (SELECT ROOMS.ID FROM ROOMS, ORG_UNITS where ORGUNI_ID=ORG_UNITS.ID(+) and rooms.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_ROM_SEARCH, getRowSearch)+')');
   dispLog (14, 'FplannerPermissions : before LoadCells');
   if mainPage.ActivePage=TabSheetROL then LoadCells('ROL', ROLGrid,'rol_id in (SELECT ID FROM PLANNERS  WHERE id>0 and type  <> ''EXTERNAL'' and '+iif(editSharing,'0=0','(Id='+UserID+' or (TYPE=''ROLE'' AND ID IN (SELECT ROL_ID FROM ROL_PLA WHERE PLA_ID = '+UserID+')))')+' and  TYPE in(''ROLE'',''EXTERNAL'') and upper(name) like upper(''%'+getRowSearch+'%''))');
   dispLog (15, 'FplannerPermissions : before LoadCells');
-  if mainPage.ActivePage=TabSheetSUB then LoadCells('SUB', SUBGrid,'sub_id in (SELECT SUBJECTS.ID FROM SUBJECTS, ORG_UNITS  where ORGUNI_ID=ORG_UNITS.ID and SUBJECTS.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_SUB_SEARCH, getRowSearch)+')');
+  if mainPage.ActivePage=TabSheetSUB then LoadCells('SUB', SUBGrid,'sub_id in (SELECT SUBJECTS.ID FROM SUBJECTS, ORG_UNITS  where ORGUNI_ID=ORG_UNITS.ID(+) and SUBJECTS.id>0 and '+ORGUNI_IDFilter+' and '+buildFilter(sql_SUB_SEARCH, getRowSearch)+')');
   dispLog (16, 'FplannerPermissions : before LoadCells');
   if mainPage.ActivePage=TabSheetFOR then LoadCells('FOR', FORGrid,'for_id in (SELECT ID FROM FORMS     where id>0 and '+buildFilter(sql_FOR_SEARCH, getRowSearch)+')');
   dispLog (19,'FplannerPermissions : after LoadCells');

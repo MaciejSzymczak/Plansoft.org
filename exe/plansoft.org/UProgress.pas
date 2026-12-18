@@ -31,6 +31,9 @@ type
     procedure ShowInfo(const aInfo : string);
     //the text of the next step (the bar shown already)
     procedure SetInfo(const aInfo : string);
+    //2026-12: above the other windows of the program (e.g. a modal window activated again after the bar was shown),
+    //without taking the focus; not "always on top" - other applications are not covered
+    procedure KeepOnTop;
   end;
 
 var
@@ -175,6 +178,12 @@ begin
   ProgressBar.Info := aInfo;
 end;
 
+procedure TFProgress.KeepOnTop;
+begin
+  if Visible and HandleAllocated then
+    SetWindowPos(Handle, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE);
+end;
+
 var progressDepth : integer = 0;
 
 procedure progressSet(pos : integer; const aText : string = '');
@@ -186,6 +195,7 @@ begin
   FProgress.ProgressBar.Max := 100;
   if FProgress.ProgressBar.Position = pos then FProgress.ProgressBar.PaintNow
                                           else FProgress.ProgressBar.Position := pos;
+  FProgress.KeepOnTop;
   FProgress.Refresh;
 end;
 
@@ -205,6 +215,7 @@ procedure progressText(const aText : string);
 begin
   if (FProgress = nil) or (progressDepth <= 0) then exit;
   FProgress.SetInfo(aText);
+  FProgress.KeepOnTop;
 end;
 
 procedure progressEnd;
