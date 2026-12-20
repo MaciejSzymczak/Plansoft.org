@@ -2,35 +2,38 @@ STEP 0
 ===================================
 
 Download
-	http://plansoft.org/wp-content/uploads/pdf/installServer_21C.zip
-	http://plansoft.org/wp-content/uploads/pdf/installClient_21C.zip
+	https://plansoft.org/wp-content/uploads/pdf/OracleXE213_Win64.zip
+	https://plansoft.org/wp-content/uploads/pdf/installClient_21C.zip
 	Password: !OpenPassword!
 	Schema				 https://github.com/MaciejSzymczak/Plansoft.org/blob/master/cd/serverInstall/updates/schema.dmp
 	PLANSOFT.ORG 		 http://plansoft.org/wp-content/uploads/pdf/install.zip
 
-a. Install free for use Oracle DB, installServer_21C.zip
+a. Install free for use Oracle DB, OracleXE213_Win64.zip
+		Run setup.exe 
 		Issues with installation?
 			Double check your path (user name) is free from national characters
+			Set password manager for sys (complex password will crash the installation. Password can be changed later by ALTER USER system IDENTIFIED BY "nowe!Haslo#2026";)		
 			Check installation log (search for *install*.log)
+				 Get-ChildItem C:\app -Recurse -Filter *.log -ErrorAction SilentlyContinue | Where-Object LastWriteTime -gt (Get-Date).Date | Select-Object FullName, Length
  
 b. Use SQLDeveloper to run the installation scripts described below in this file
    
-STEP 1
-==================================
-Connect as sys to 127.0.0.1:1521/XEPDB1 
-(Oracle 11g: 127.0.0.1:1521/XE)
-run install_Step1.sql
+	STEP 1
+	==================================
+	Connect as sys to 127.0.0.1:1521/XEPDB1 
+	(Oracle 11g: 127.0.0.1:1521/XE)
+	run install_Step1.sql
 
-STEP 2
-===============
-Import schema.dmp file 
-imp PLANNER/planner@127.0.0.1:1521/XEPDB1 FILE=schema.dmp FULL=Y
-(imp PLANNER/planner@127.0.0.1:1521/XE FILE=schema.dmp FULL=Y)
+	STEP 2
+	===============
+	Import schema.dmp file 
+	imp PLANNER/planner@127.0.0.1:1521/XEPDB1 FILE=schema.dmp FULL=Y
+	(imp PLANNER/planner@127.0.0.1:1521/XE FILE=schema.dmp FULL=Y)
 
-STEP 3
-================
-Connect as planner
-run install_Step3.sql
+	STEP 3
+	================
+	Connect as planner
+	run install_Step3.sql
 
 c. Perform the steps described here
 	http://www.plansoft.org/wp-content/uploads/pdf/InstrukcjaInstalacjiStacjaRobocza.pdf

@@ -1435,7 +1435,21 @@ create or replace package body planner_utils is
     vdate_to date;
     pchild_names varchar2(4000) := '';
     non_exclusive_parent varchar2(1):='Y';
+    -- 2026-12: quick exits - the grid calls this procedure for every shown resource on every load
+    v_hierarchy_on boolean;
+    v_related      pls_integer;
+    v_dep_classes  pls_integer;
   begin
+
+    -- 2026-12: quick exit 1 - the hierarchy is switched off for this type of resources (system parameters
+    -- CHILDS_AND_PARENTS_ROM / _GRO / _LEC). Everything below that changes data runs only when it is on;
+    -- the rest only fills the temporary tables HELPER1..3 (on commit delete rows, not read after this procedure).
+    v_hierarchy_on := (pres_type = 'R' and childs_and_parents_ROM = '+')
+                   or (pres_type = 'G' and childs_and_parents_GRO = '+')
+                   or (pres_type = 'L' and childs_and_parents_LEC = '+');
+    if v_hierarchy_on is null or not v_hierarchy_on then
+      return;
+    end if;
 
     select date_from, date_to into vdate_from, vdate_to from periods where id = pper_id;
 
@@ -1519,6 +1533,26 @@ create or replace package body planner_utils is
               where child_id=pres_id
                 and STR_NAME_LOV='STREAM'
            );
+
+    -- 2026-12: quick exit 2 - the resource has no parents and no children (HELPER1 is empty) and no dependency
+    -- classes (NO_CONFLICT_FLAG = '+') in the period: the block below would find nothing to delete and nothing
+    -- to create. With dependency classes left (e.g. the hierarchy was removed) the block runs and deletes them.
+    select count(*) into v_related from helper1 where rownum = 1;
+    if v_related = 0 then
+      if pres_type = 'R' then
+        select count(*) into v_dep_classes from rom_cla
+         where rom_id = pres_id and no_conflict_flag = '+' and day between vdate_from and vdate_to and rownum = 1;
+      elsif pres_type = 'G' then
+        select count(*) into v_dep_classes from gro_cla
+         where gro_id = pres_id and no_conflict_flag = '+' and day between vdate_from and vdate_to and rownum = 1;
+      else -- 'L' (quick exit 1 leaves only R, G, L)
+        select count(*) into v_dep_classes from lec_cla
+         where lec_id = pres_id and no_conflict_flag = '+' and day between vdate_from and vdate_to and rownum = 1;
+      end if;
+      if v_dep_classes = 0 then
+        return;
+      end if;
+    end if;
 
     if (pres_type='R') and (childs_and_parents_ROM = '+') then
 

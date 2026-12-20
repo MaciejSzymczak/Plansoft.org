@@ -477,6 +477,18 @@ async function hierarchy(s, e, id, kind) {
   return { kind: lov, parents: parents.map(out), details: details.map(out) };
 }
 
+// po zmianie hierarchii: odtworzenie zajęć zależnych (nadrzędnych/podrzędnych) zasobu nadrzędnego, jak
+// propagateDependencyChanges w UFMain. Delphi robi to dla wybranego okresu; WEB nie ma wybranego okresu - dla każdego
+// okresu, który się jeszcze nie skończył (pozostałe okresy uzupełni wczytanie siatki). Wcześniej okres był pusty (null),
+// a procedura wymaga okresu: błąd ORA-01403 i wycofanie całej zmiany hierarchii.
+async function propagateDependencies(conn, parentId, depType) {
+  const periods = (await conn.execute('select id from periods where date_to >= trunc(sysdate) order by date_from, id')).rows;
+  for (const p of periods) {
+    await conn.execute(`begin planner_utils.insert_dependency_classes(:res, :type, :per, '+'); end;`,
+      { res: String(parentId), type: depType, per: p.ID });
+  }
+}
+
 // dodanie nadrzędnych (parent=true) lub podrzędnych; wcześniej sprawdzenie konfliktów zajęć (sqlCheckConflicts w UFMain)
 async function addHierarchy(s, e, id, body) {
   const lov = HIERARCHY_KINDS.some(k => k[0] === body.kind) ? body.kind : 'STREAM';
@@ -499,7 +511,7 @@ async function addHierarchy(s, e, id, body) {
       const childId = body.parent ? id : other;
       await conn.execute(`begin planner_utils.insert_str_elem(:p, :c, :lov, :ex); end;`,
         { p: parentId, c: childId, lov, ex: body.exclusive ? '+' : '-' });
-      if (e.depType) await conn.execute(`begin planner_utils.insert_dependency_classes(:res, :type, null, '+'); end;`, { res: String(parentId), type: e.depType });
+      if (e.depType) await propagateDependencies(conn, parentId, e.depType);
     }
     const m = (await conn.execute('select planner_utils.get_output_param_char1 m from dual')).rows[0].M;
     if (m) throw httpError(400, m);
@@ -514,7 +526,7 @@ async function removeHierarchy(s, e, id, strId) {
     const r = (await conn.execute(`select parent_id from str_elems where id = :id and (parent_id = :o or child_id = :o)`, { id: strId, o: id })).rows;
     if (!r.length) throw httpError(404, 'Nie znaleziono powiązania.');
     await conn.execute('delete from str_elems where id = :id', { id: strId });
-    if (e.depType) await conn.execute(`begin planner_utils.insert_dependency_classes(:res, :type, null, '+'); end;`, { res: String(r[0].PARENT_ID), type: e.depType });
+    if (e.depType) await propagateDependencies(conn, r[0].PARENT_ID, e.depType);
   });
 }
 

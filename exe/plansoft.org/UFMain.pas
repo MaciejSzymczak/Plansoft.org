@@ -5355,7 +5355,8 @@ begin
 		 DM.UserName  := aUserName;
 		 DM.Password  := aPassword;
 		 DM.DBname    := aDBName;
-		 DModule.ADOConnection.ConnectionString := 'Provider='+gProvider+';Password='+aPassword+';Persist Security Info=True;User ID='+aUserName+';Data Source='+aDBName;
+		 DModule.ADOConnection.ConnectionString := 'Provider='+gProvider+';Password='+aPassword+';Persist Security Info=True;User ID='+aUserName+';Data Source='+aDBName
+		                                            +';FetchSize=500'; // OraOLEDB: rows fetched per round trip (default 100)
 												  //Provider=OraOLEDB.Oracle.1;Password=4154;Persist Security Info=True;User ID=planner;Data Source=planner.wat.edu.pl:1522/planner
 
 		 Try
