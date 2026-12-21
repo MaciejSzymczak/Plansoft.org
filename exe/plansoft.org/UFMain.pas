@@ -219,7 +219,11 @@ Type
 Type TPointers = Array[1..maxInClass] of Integer;
 // Not used positions should be set to value 0 !
 
+//2026-12: fills P with the ids of the list (separator ';'), the rest of P is set to 0. More than maxInClass ids:
+//  what <> '' -> exception with a readable message (instead of Range check error); what = '' -> the first maxInClass ids
+procedure IdsToPointers(const ids : string; var P : TPointers; const what : string = '');
 
+Type
 TNodeInfo = class
   public
     Id: string;
@@ -1289,6 +1293,19 @@ Uses AutoCreate, UFDetails, UFWarning,
   UProgress, UFSelectDate, UUtilities, UFFloatingMessage, USubTopics, UFDataEnrichment,
   FVersions, StrUtils, UFCustomConnectionString, UFDBSpace, UFWaitingTasks, UFBrowseEVENTLOG,
   UFBrowseSPL_ITEMS, CommCtrl;
+
+procedure IdsToPointers(const ids : string; var P : TPointers; const what : string = '');
+var t, n : integer;
+begin
+  For t := 1 To maxInClass Do P[t] := 0;
+  n := WordCount(ids, [';']);
+  If n > maxInClass Then Begin
+    If what <> '' Then
+      raise Exception.Create('Zbyt wiele obiektów w jednym zajêciu: '+what+' - '+IntToStr(n)+'. Maksymalnie '+IntToStr(maxInClass)+'.');
+    n := maxInClass;
+  End;
+  For t := 1 To n Do P[t] := StrToInt(Trim(ExtractWord(t, ids, [';'])));
+end;
 
 var dummy : string;
 const LastValidatedPeriodId : string = '###invalid###'; // typed constant = writable global, cache for the PERIODS existence check in BuildCalendar
@@ -3326,6 +3343,7 @@ procedure TFMain.GridDrawCell(Sender: TObject; ACol, ARow: Integer;
                  Var Count,t : Integer;
                   begin
                    Count := WordCount(Class_.CALC_LEC_IDS, [';']);
+                   If Count > maxInClass Then Count := maxInClass;
                    For t := 1 To Count Do Colors[t-1] := dmodule.LecturerGetColour(ExtractWord(t,Class_.CALC_LEC_IDS, [';']));
                    Generic(Count, Colors);
                   end;
@@ -3335,6 +3353,7 @@ procedure TFMain.GridDrawCell(Sender: TObject; ACol, ARow: Integer;
                  Var Count,t : Integer;
                   begin
                    Count := WordCount(Class_.CALC_GRO_IDS, [';']);
+                   If Count > maxInClass Then Count := maxInClass;
                    For t := 1 To Count Do  begin
                      Colors[t-1] := dmodule.GroupGetColour(ExtractWord(t,Class_.CALC_GRO_IDS, [';']));
                    end;
@@ -3349,6 +3368,7 @@ procedure TFMain.GridDrawCell(Sender: TObject; ACol, ARow: Integer;
                    if code = 'ALL_RES' then resourceIdList := Class_.CALC_ROM_IDS
                                        else resourceIdList := ucommon.getResourcesByType(code, Class_.CALC_RESCAT_IDS, Class_.CALC_ROM_IDS );
                    Count := WordCount(resourceIdList, [';']);
+                   If Count > maxInClass Then Count := maxInClass;
                    For t := 1 To Count Do Colors[t-1] := dmodule.RoomGetColour(ExtractWord(t,resourceIdList, [';']));
                    Generic(Count, Colors);
                  end;
@@ -3795,57 +3815,28 @@ Procedure TFMain.insertClasses;
      LwithChildsAndParents, GwithChildsAndParents, RwithChildsAndParents  : string;
      pdesc1, pdesc2, pdesc3, pdesc4  : string;
      S, FormId, Fill, colour  : integer;
-     resourceList                : string;
      ttCombIds                   : string;
-     subjectIds                  : string;
      hintsFound                  : Boolean;
      capacityOverflowVal         : integer;
      hasConflictFlag             : Boolean;
      syncDays                    : TDayList; // synchronizacja tygodni: ten sam termin w pozosta³ych tygodniach
  Begin
-    For t := 1 To maxInClass Do Begin
-      PLecturers[t] :=0;
-      PGroups[t] :=0;
-      PRooms[t] :=0;
-    End;
-
     With FDetails Do Begin
      GetValues(L, G, R, S, FormId, Fill, colour, created_by, _Owner, pdesc1, pdesc2, pdesc3, pdesc4 );
 
-     For t := 1 To WordCount(L,[';']) Do Begin
-      value := ExtractWord(t, L, [';']);
-      PLecturers[t] := StrToInt(Value)
-     End;
-
-     For t := 1 To WordCount(G,[';']) Do Begin
-      value := ExtractWord(t, G, [';']);
-      PGroups[t] := StrToInt(Value)
-     End;
-
-     For t := 1 To WordCount(R,[';']) Do Begin
-      value := ExtractWord(t, R, [';']);
-      PRooms[t] := StrToInt(Value)
-     End;
+     IdsToPointers(L, PLecturers, 'wyk³adowcy');
+     IdsToPointers(G, PGroups,    'grupy');
+     IdsToPointers(R, PRooms,     'zasoby');
 
      //add dependency records: childs and parents
      if calculateWithChilds then begin
-        calculateWithChilds := false;
-
-        For t := 1 To maxInClass Do Begin
-          PLecturersWithChilds[t] :=0;
-          PGroupsWithChilds[t] :=0;
-          PRoomsWithChilds[t] :=0;
-        End;
 
         LWithChildsAndParents := L;
         For t := 1 To WordCount(L,[';']) Do Begin
           value := ExtractWord(t, L, [';']);
           LWithChildsAndParents := getChildsAndParents(value, LWithChildsAndParents, false, false, true);
         End;
-        For t := 1 To WordCount(LWithChildsAndParents,[';']) Do Begin
-         value := ExtractWord(t, LWithChildsAndParents, [';']);
-         PLecturersWithChilds[t] := StrToInt(Value)
-        End;
+        IdsToPointers(LWithChildsAndParents, PLecturersWithChilds, 'wyk³adowcy razem z nadrzêdnymi i podrzêdnymi');
 
 
         GWithChildsAndParents := G;
@@ -3853,20 +3844,16 @@ Procedure TFMain.insertClasses;
           value := ExtractWord(t, G, [';']);
           GWithChildsAndParents := getChildsAndParents(value, GWithChildsAndParents, false, false, true);
         End;
-        For t := 1 To WordCount(GWithChildsAndParents,[';']) Do Begin
-         value := ExtractWord(t, GWithChildsAndParents, [';']);
-         PGroupsWithChilds[t] := StrToInt(Value)
-        End;
+        IdsToPointers(GWithChildsAndParents, PGroupsWithChilds, 'grupy razem z nadrzêdnymi i podrzêdnymi');
       
         RWithChildsAndParents := R;
         For t := 1 To WordCount(R,[';']) Do Begin
           value := ExtractWord(t, R, [';']);
           RWithChildsAndParents := getChildsAndParents(value, RWithChildsAndParents, false, false, true);
         End;
-        For t := 1 To WordCount(RWithChildsAndParents,[';']) Do Begin
-         value := ExtractWord(t, RWithChildsAndParents, [';']);
-         PRoomsWithChilds[t] := StrToInt(Value)
-        End;
+        IdsToPointers(RWithChildsAndParents, PRoomsWithChilds, 'zasoby razem z nadrzêdnymi i podrzêdnymi');
+        //set after the arrays are filled: an exception above (too many objects) must not leave stale arrays for the next class
+        calculateWithChilds := false;
 
         //2026-07: one-time, whole-batch conflict existence pre-check. If NO existing class conflicts
         //with ANY (day,hour) combination in this batch, every subsequent class can skip its own
@@ -3877,59 +3864,7 @@ Procedure TFMain.insertClasses;
      end;
 
 
-     subjectIds :='';
-     if s <>0 then
-     with dmodule do
-     begin
-       openSQL('select child_id from str_elems where parent_id = '+intToStr(S));
-       While Not QWork.EOF Do Begin
-         subjectIds := merge(subjectIds, QWork.FieldByName('child_id').AsString, ',');
-         QWork.Next;
-       End;
-       if subjectIds = '' then subjectIds := intToStr(S);
-     end;
-
-     resourceList := replace(
-        iif(CONPERIOD.Text='','',CONPERIOD.Text+',')+
-        iif(L='','',L+',')+
-        iif(G='','',G+',')+
-        iif(R='','',R+',')+
-        iif(S=0,'',subjectIds+',')+
-        intToStr(FormId)+','+
-        UserID // =in this context user=owner.
-                        // Not "getUserOrRoleID" - class belongs to user, but not to his role
-     ,';',','
-     );
-     //
-     {
-     //The code below is working, but has been disabled.
-     //if you consider to uncomment it: take into consideration this function requires the combination having exact PER_ID (if there is diff PER_ID with the same dates, an alert "missing combination" will be shown
-     if wordCount(resourceList,[','])>=16 then
-       SError('Ze wzglêdu na liczbê wybranych zasobów (>=16), sprawdzenie dostêpnych kombinacji zasobów nie zostanie przeprowadzone, gdy¿ zajê³oby to zbyt wiele czasu', showOnceaday)
-     else
-     begin
-       dmodule.sql('begin tt_planner.verify (:p_pla_id, :p_res_ids, :p_auto_fix ); end;'
-                  ,'p_pla_id='+getUserOrRoleId+';p_res_ids='+resourceList+';p_auto_fix=N'
-                  );
-       checkResult := dmodule.SingleValue('select count(1) from tt_check_results where found_tt is null');
-       // there are not allowed combinations
-       if checkResult <> '0' then begin
-         with FTTCheckResults do begin
-           numberOfColumns := length( resourceList ) - length( replace(resourceList, ',','') ) + 1;
-           p_res_ids    := resourceList;
-           if showmodal = mrcancel then exit;
-           // autofix problem
-           dmodule.sql('begin tt_planner.verify (:p_pla_id, :p_res_ids, :p_auto_fix ); end;'
-                      ,'p_pla_id='+getUserOrRoleId+';p_res_ids='+resourceList+';p_auto_fix=Y'
-                      );
-         end;
-       end;
-     end;
-     }
-
-     //2026-07: usunieto zapytanie do tt_check_results - jedyny writer (tt_planner.verify) jest wywolywany
-     //tylko w wylaczonym bloku powyzej, wiec ten SELECT zawsze operowal na pustej lub nieaktualnej
-     //(z innego okna: UFTTCheckResults) tabeli, kosztujac zbedny round-trip na kazda dodawana klase.
+     //2026-12: usunieto sprawdzanie kombinacji TT_COMB (tt_planner.verify) wraz z liczeniem listy zasobow.
      ttCombIds := '';
 
      // passing parameters sometimes failed !
@@ -7398,35 +7333,30 @@ function TFMain.modifyClass;
       begin
         result := true; // true = no conflicts, or user chose to continue anyway
 
-        For ct := 1 To maxInClass Do Begin
-          PLecturers[ct] := 0; PGroups[ct] := 0; PRooms[ct] := 0;
-          PLecturersWithChilds[ct] := 0; PGroupsWithChilds[ct] := 0; PRoomsWithChilds[ct] := 0;
-        End;
-
-        For ct := 1 To WordCount(pClass.calc_lec_ids,[';']) Do PLecturers[ct] := StrToInt(ExtractWord(ct, pClass.calc_lec_ids, [';']));
-        For ct := 1 To WordCount(pClass.calc_gro_ids,[';']) Do PGroups[ct]    := StrToInt(ExtractWord(ct, pClass.calc_gro_ids, [';']));
-        For ct := 1 To WordCount(pClass.calc_rom_ids,[';']) Do PRooms[ct]     := StrToInt(ExtractWord(ct, pClass.calc_rom_ids, [';']));
+        IdsToPointers(pClass.calc_lec_ids, PLecturers);
+        IdsToPointers(pClass.calc_gro_ids, PGroups);
+        IdsToPointers(pClass.calc_rom_ids, PRooms);
 
         LWithChildsAndParents := pClass.calc_lec_ids;
         For ct := 1 To WordCount(pClass.calc_lec_ids,[';']) Do Begin
           cvalue := ExtractWord(ct, pClass.calc_lec_ids, [';']);
           LWithChildsAndParents := getChildsAndParents(cvalue, LWithChildsAndParents, false, false, true);
         End;
-        For ct := 1 To WordCount(LWithChildsAndParents,[';']) Do PLecturersWithChilds[ct] := StrToInt(ExtractWord(ct, LWithChildsAndParents, [';']));
+        IdsToPointers(LWithChildsAndParents, PLecturersWithChilds);
 
         GWithChildsAndParents := pClass.calc_gro_ids;
         For ct := 1 To WordCount(pClass.calc_gro_ids,[';']) Do Begin
           cvalue := ExtractWord(ct, pClass.calc_gro_ids, [';']);
           GWithChildsAndParents := getChildsAndParents(cvalue, GWithChildsAndParents, false, false, true);
         End;
-        For ct := 1 To WordCount(GWithChildsAndParents,[';']) Do PGroupsWithChilds[ct] := StrToInt(ExtractWord(ct, GWithChildsAndParents, [';']));
+        IdsToPointers(GWithChildsAndParents, PGroupsWithChilds);
 
         RWithChildsAndParents := pClass.calc_rom_ids;
         For ct := 1 To WordCount(pClass.calc_rom_ids,[';']) Do Begin
           cvalue := ExtractWord(ct, pClass.calc_rom_ids, [';']);
           RWithChildsAndParents := getChildsAndParents(cvalue, RWithChildsAndParents, false, false, true);
         End;
-        For ct := 1 To WordCount(RWithChildsAndParents,[';']) Do PRoomsWithChilds[ct] := StrToInt(ExtractWord(ct, RWithChildsAndParents, [';']));
+        IdsToPointers(RWithChildsAndParents, PRoomsWithChilds);
 
         hintsFound := checkConflicts.QuickPreCheck(
           pClass.day, pClass.hour,

@@ -1233,6 +1233,8 @@ function flashTitle(text, error) {
 // --- menu "Dane": okna słownikowe ------------------------------------------------------------
 const browser = new BrowseWindow({
   api,
+  // "Zajęcia" w formularzu słownika: Raportowanie z tym obiektem
+  onShowClasses: (field, item) => openReport({ field, item }),
   // zmiany nazw/kolorów wykładowców, grup, sal, przedmiotów i form widać w siatce od razu
   // siatka godzinowa: etykiety godzin pochodzą z okresu - okres wczytywany od nowa
   onChanged: type => { if (state.period) (type === 'GRID' || type === 'PER' ? reloadPeriod() : loadClasses()); },
@@ -1249,7 +1251,7 @@ $('#editPeriodButton').addEventListener('click', () => {
 });
 $$('#dataMenu [data-browse]').forEach(b => b.addEventListener('click', async () => {
   setDataMenu(false);
-  try { await browser.open(b.dataset.browse); } catch (e) { if (e.message !== '401') console.error(e); }
+  try { await browser.open(b.dataset.browse); } catch (e) { if (e.message !== '401') flashTitle(e.message, true); }
 }));
 
 // --- Uprawnienia do obiektów (UFPlannerPermissions; wymaga EDIT_OBJ_PERMISSIONS) ----------------------
@@ -1263,7 +1265,8 @@ $('#permissionsMenu').addEventListener('click', () => {
 
 // --- Raportowanie (FGrouping): bieżący okres, wybrane obiekty i zaznaczone terminy z okna głównego --------
 let reportWindow = null;
-$('#reportMenu').addEventListener('click', () => {
+$('#reportMenu').addEventListener('click', () => openReport());
+function openReport(preset) {
   setDataMenu(false);
   if (!reportWindow) {
     reportWindow = new ReportWindow({
@@ -1274,8 +1277,8 @@ $('#reportMenu').addEventListener('click', () => {
       }),
     });
   }
-  reportWindow.open().catch(e => { if (e.message !== '401') flashTitle(e.message, true); });
-});
+  reportWindow.open(preset).catch(e => { if (e.message !== '401') flashTitle(e.message, true); });
+}
 
 // --- narzędzia: lista obecności, dostępne miejsce, dziennik zdarzeń, oczekujące zadania ------------------
 let toolsWindow = null;

@@ -16,7 +16,10 @@ Const MaxAllLecturers     =  10000;
       MaxAllPlanners      =    300;
       MaxAllSubjects      =  10000;
       MaxAllForms         =   3000;
-      maxInClass          =    150; //maksymalna liczba obiektow w jednym zajeciu
+      maxInClass          =    500; //maksymalna liczba obiektow jednego typu (wykladowcow, grup, zasobow) w jednym zajeciu
+                                     //2026-12: bylo 150 (Range check error przy wiekszej liczbie grup). 500 identyfikatorow
+                                     //7-cyfrowych miesci sie w kolumnach CLASSES.CALC_*_IDS varchar2(4000) (aktualizacja 2026.12.21)
+      maxIdsLength        =   4000; //dlugosc kolumn CLASSES.CALC_LEC_IDS / CALC_GRO_IDS / CALC_ROM_IDS
       maxHours            =     60;
       maxPeriods          =   1200;
 

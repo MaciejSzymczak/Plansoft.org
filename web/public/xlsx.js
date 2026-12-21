@@ -128,3 +128,82 @@ export function downloadXlsx(fileName, sheetName, header, rows) {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
+// --- odczyt pliku .xlsx (Pobierz z Excel, jak ExcelApplication.Range[...].Value2 w TFMassImport) --------------------
+// pierwszy arkusz skoroszytu jako tablica wierszy (komórki jako tekst; liczby i daty Excela - wartość liczbowa jak Value2).
+// Archiwum ZIP rozpakowywane przez przeglądarkę (DecompressionStream 'deflate-raw') - bez zewnętrznych bibliotek.
+async function unzipEntries(buf) {
+  const v = new DataView(buf);
+  let eocd = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('To nie jest plik Excel (.xlsx). Zapisz arkusz w formacie „Skoroszyt programu Excel (*.xlsx)”.');
+  const count = v.getUint16(eocd + 10, true);
+  let p = v.getUint32(eocd + 16, true);
+  const dec = new TextDecoder();
+  const entries = new Map();
+  for (let n = 0; n < count; n++) {
+    if (v.getUint32(p, true) !== 0x02014b50) break;
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true);
+    const nameLen = v.getUint16(p + 28, true), extraLen = v.getUint16(p + 30, true), commentLen = v.getUint16(p + 32, true);
+    const local = v.getUint32(p + 42, true);
+    const name = dec.decode(new Uint8Array(buf, p + 46, nameLen));
+    entries.set(name, { method, size, local });
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  const read = async name => {
+    const e = entries.get(name);
+    if (!e) return null;
+    const start = e.local + 30 + v.getUint16(e.local + 26, true) + v.getUint16(e.local + 28, true);
+    const data = new Uint8Array(buf, start, e.size);
+    if (e.method === 0) return dec.decode(data);
+    if (e.method !== 8) throw new Error('Nieobsługiwany sposób kompresji pliku Excel.');
+    if (typeof DecompressionStream === 'undefined') throw new Error('Ta przeglądarka nie potrafi odczytać pliku Excel - użyj aktualnej wersji Chrome, Edge lub Firefox.');
+    const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return new Response(stream).text();
+  };
+  return { names: [...entries.keys()], read };
+}
+
+const xmlText = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+  .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&amp;/g, '&');
+const colIndex = ref => { let n = 0; for (const ch of ref.replace(/\d+$/, '')) n = n * 26 + (ch.charCodeAt(0) - 64); return n - 1; };
+
+export async function readXlsx(file) {
+  const zip = await unzipEntries(await file.arrayBuffer());
+  // pierwszy arkusz wg skoroszytu (workbook.xml + relacje), inaczej sheet1.xml
+  let sheetPath = 'xl/worksheets/sheet1.xml';
+  const wb = await zip.read('xl/workbook.xml'), rels = await zip.read('xl/_rels/workbook.xml.rels');
+  if (wb && rels) {
+    const rid = (/<sheet\b[^>]*\br:id="([^"]+)"/.exec(wb) || [])[1];
+    const target = rid && (new RegExp(`<Relationship\b[^>]*Id="${rid}"[^>]*Target="([^"]+)"`).exec(rels) || new RegExp(`<Relationship\b[^>]*Target="([^"]+)"[^>]*Id="${rid}"`).exec(rels) || [])[1];
+    if (target) sheetPath = target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, '');
+  }
+  const shared = [];
+  const ss = await zip.read('xl/sharedStrings.xml');
+  if (ss) for (const m of ss.matchAll(/<si>([\s\S]*?)<\/si>/g)) shared.push([...m[1].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(t => xmlText(t[1])).join(''));
+  const sheet = await zip.read(sheetPath);
+  if (!sheet) throw new Error('Nie znaleziono arkusza w pliku Excel.');
+  const rows = [];
+  for (const rm of sheet.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>|<row\b([^>]*)\/>/g)) {
+    const attrs = rm[1] || rm[3] || '';
+    const r = +((/\br="(\d+)"/.exec(attrs) || [])[1] || rows.length + 1) - 1;
+    const row = [];
+    for (const cm of (rm[2] || '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const a = cm[1], body = cm[2] || '';
+      const ref = (/\br="([A-Z]+\d+)"/.exec(a) || [])[1];
+      const t = (/\bt="(\w+)"/.exec(a) || [])[1];
+      const c = ref ? colIndex(ref) : row.length;
+      let val = '';
+      if (t === 'inlineStr') val = [...body.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(x => xmlText(x[1])).join('');
+      else {
+        const vm = /<v>([\s\S]*?)<\/v>/.exec(body);
+        val = vm ? xmlText(vm[1]) : '';
+        if (t === 's') val = shared[+val] ?? '';
+        else if (t === 'b') val = val === '1' ? 'TRUE' : 'FALSE';
+      }
+      row[c] = val;
+    }
+    rows[r] = Array.from(row, x => x ?? '');
+  }
+  return Array.from(rows, x => x || []);
+}

@@ -244,7 +244,6 @@ type
     procedure selectGROAvail     ( pctAvailable : string );
     procedure selectResCat0Avail ( pctAvailable : string );
     procedure selectResCat1Avail ( pctAvailable : string );
-    procedure setResLimitation   ( p_rescat_id : integer );
     procedure subjectChange(eventName : string);
     procedure formChange(eventName : string);
     procedure embedButtons;
@@ -477,7 +476,6 @@ Var KeyValues : String;
     t         : integer;
 begin
   KeyValues := '';
-  setResLimitation(g_lecturer);
   If LECTURERSShowModalAsMultiSelect(KeyValues,'','0=0','') = mrOK then begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
@@ -494,7 +492,6 @@ Var KeyValues : String;
     t         : integer;
 begin
   KeyValue := '';
-  setResLimitation(g_group);
   If GROUPSShowModalAsMultiselect(KeyValues,'','0=0','') = mrOK Then Begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
@@ -511,8 +508,6 @@ Var KeyValues : String;
     t         : integer;
 begin
   KeyValue := '';
-  //2023.02.11 We switched from set_res_limitation to set_res_limitation122. Do not limit this type of resource
-  //setResLimitation( strToInt(dmodule.pResCatId0) );
   If ROOMSShowModalAsMultiselect(dmodule.pResCatId0,'',KeyValues,'0=0','') = mrOK Then  Begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
@@ -529,8 +524,6 @@ Var KeyValues : String;
     t         : integer;
 begin
   KeyValue := '';
-  //2023.02.11 We switched from set_res_limitation to set_res_limitation122. Do not limit this type of resource
-  //setResLimitation( strToInt(dmodule.pResCatId1) );
   If ROOMSShowModalAsMultiselect(dmodule.pResCatId1,'',KeyValues,'0=0','') = mrOK Then  Begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
@@ -556,7 +549,6 @@ Var KeyValues : String;
 begin
   GetEnabledLGR(L1.Text, '', '', '', '', dm.UserName , true, CONDL, CONDG, CONDR, pctAvailable, 'L');
   KeyValues := '';
-  setResLimitation(g_lecturer);
   If LECTURERSShowModalAsMultiSelect(KeyValues,'',CONDL, getText(pctAvailable) ) = mrOK then begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
@@ -575,7 +567,6 @@ Var KeyValues : String;
 begin
   GetEnabledLGR('', G1.Text, '', '', '', dm.UserName , true, CONDL, CONDG, CONDR, pctAvailable, 'G');
   KeyValue := '';
-  setResLimitation(g_group);
   If GROUPSShowModalAsMultiselect(KeyValues,'',CONDG, getText(pctAvailable) ) = mrOK Then Begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
@@ -594,8 +585,6 @@ Var KeyValues : String;
 begin
   GetEnabledLGR('', '', ResCat0_1.Text, '', '', dm.UserName , true, CONDL, CONDG, CONDR, pctAvailable, 'R');
   KeyValue := '';
-  //2023.02.11 We switched from set_res_limitation to set_res_limitation122. Do not limit this type of resource
-  //setResLimitation( strToInt(dmodule.pResCatId0) );
   if ROOMSShowModalAsMultiselect(dmodule.pResCatId0,'',KeyValues,CONDR, getText(pctAvailable) ) = mrOK Then  Begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
@@ -614,8 +603,6 @@ Var KeyValues : String;
 begin
   GetEnabledLGR('', '', ResCat1_1.Text, '', '', dm.UserName , true, CONDL, CONDG, CONDR, pctAvailable, 'R');
   KeyValue := '';
-  //2023.02.11 We switched from set_res_limitation to set_res_limitation122. Do not limit this type of resource
-  //setResLimitation( strToInt(dmodule.pResCatId1) );
   if ROOMSShowModalAsMultiselect(dmodule.pResCatId1,'',KeyValues,CONDR, getText(pctAvailable) ) = mrOK Then  Begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
@@ -630,7 +617,6 @@ procedure TFDetails.SelectS1Click(Sender: TObject);
 Var KeyValue : ShortString;
 begin
   KeyValue := S1.Text;
-  setResLimitation(g_subject);
   If SUBJECTSShowModalAsSelect(KeyValue,'') = mrOK Then begin
     S1.Text := KeyValue;
     subjectChange('change');
@@ -642,7 +628,6 @@ Var KeyValue : ShortString;
 begin
   //If LookupWindow(DModule.Database, 'FORMS F, FOR_PLA','F.ID'      ,'NAME'        ,'NAZWA','NAME'        ,'(KIND<>''R'' OR KIND IS NULL) AND FOR_PLA.FOR_ID = F.ID AND PLA_ID = '+FMain.getUserOrRoleID ,'',KeyValue) = mrOK Then F1.Text := KeyValue;
   KeyValue := F1.Text;
-  setResLimitation(g_form);
   If FORMSShowModalAsSelect(KeyValue,'C') = mrOK Then begin
     F1.Text := KeyValue;
     formChange('change');
@@ -781,6 +766,17 @@ procedure TFDetails.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
       close;
     end;
   end;
+  //2026-12: limits of one class (Range check error before): maxInClass objects of one type, maxIdsLength characters
+  //of the id list (column CLASSES.CALC_*_IDS)
+  procedure checkSize(const ids, what : string);
+  var n : integer;
+  begin
+    n := WordCount(ids, [';']);
+    if n > maxInClass then
+      UUtilityParent.CheckValid.addError('Zbyt wiele obiektów w jednym zajêciu: '+what+' - '+intToStr(n)+'. Maksymalnie '+intToStr(maxInClass)+'.')
+    else if Length(ids) > maxIdsLength then
+      UUtilityParent.CheckValid.addError('Zbyt d³uga lista obiektów w jednym zajêciu: '+what+' - '+intToStr(Length(ids))+' znaków. Maksymalnie '+intToStr(maxIdsLength)+'.');
+  end;
   var cd1, cd2, cd3, cd4, cl : integer;
       serror, ferror : string;
       invalidItems : string;
@@ -833,6 +829,9 @@ begin
       invalidItems := merge(invalidItems, validFieldValues('ROOMS',sql_ResCat0NAME,rescat0_1_value,rescat0_1), ', ');
       invalidItems := merge(invalidItems, validFieldValues('ROOMS',sql_ResCat1NAME,resCat1_1_value,resCat1_1), ', ');
       if invalidItems <> '' then addError(invalidValuesMessage(invalidItems));
+      checkSize(L1.Text, 'wyk³adowcy');
+      checkSize(G1.Text, 'grupy');
+      checkSize(merge(rescat0_1.Text, rescat1_1.Text, ';'), 'zasoby');
       ValidSClick(nil);
       ValidFClick(nil);
       If Not isBlank(L1.TEXT) Then If Not HasPermissionL(L1.TEXT) Then addError('Nie masz uprawnieñ do planowania dla '+fprogramsettings.profileObjectNameLgen.Text+PermissionDetails('LEC_PLA','LEC_ID',L1.TEXT));
@@ -1152,7 +1151,6 @@ Var KeyValue : ShortString;
 begin
   //If LookupWindow(DModule.Database, 'FORMS F, FOR_PLA','F.ID'      ,'NAME'        ,'NAZWA','NAME'        ,'KIND=''R'' AND FOR_PLA.FOR_ID = F.ID AND PLA_ID = '+FMain.getUserOrRoleID ,'',KeyValue) = mrOK Then F2.Text := KeyValue;
   KeyValue := F2.Text;
-  setResLimitation(g_form);
   If FORMSShowModalAsSelect(KeyValue,'R') = mrOK Then begin
     F2.Text := KeyValue;
     formChange('change');
@@ -1231,7 +1229,6 @@ Var KeyValues : String;
     t         : integer;
 begin
   KeyValues := '';
-  setResLimitation(g_lecturer);
   If LECTURERSShowModalAsMultiSelect(KeyValues,'','0=0','') = mrOK Then Begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
@@ -1248,7 +1245,6 @@ Var KeyValues : String;
     t         : integer;
 begin
   KeyValue := '';
-  setResLimitation(g_group);
   If GROUPSShowModalAsMultiselect(KeyValues,'','0=0','') = mrOK Then Begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
@@ -1265,8 +1261,6 @@ Var KeyValues : String;
     t         : integer;
 begin
   KeyValue := '';
-  //2023.02.11 We switched from set_res_limitation to set_res_limitation122. Do not limit this type of resource
-  //setResLimitation( strToInt(dmodule.pResCatId0) );
   If ROOMSShowModalAsMultiselect(dmodule.pResCatId0,'',KeyValues,'0=0','') = mrOK Then  Begin
    for t := 1 to wordCount(KeyValues, [',']) do begin
      KeyValue := extractWord(t,KeyValues, [',']);
@@ -1307,8 +1301,6 @@ procedure TFDetails.SelectOwnerClick(Sender: TObject);
 Var KeyValue : ShortString;
 begin
   KeyValue := '';
-  //2023.02.11 We switched from set_res_limitation to set_res_limitation122. Do not limit this type of resource
-  //setResLimitation(g_planner);
   If PLANNERSShowModalAsSelect(KeyValue,'0=0') = mrOK Then Begin
     KeyValue := DModule.SingleValue('SELECT NAME FROM PLANNERS WHERE ID='+KeyValue);
     if ExistsValue(Owner_.Text, [';'], KeyValue)
@@ -1512,8 +1504,6 @@ procedure TFDetails.selectResCat1_2Click(Sender: TObject);
 Var KeyValue  : shortstring;
 begin
   KeyValue := '';
-  //2023.02.11 We switched from set_res_limitation to set_res_limitation122. Do not limit this type of resource
-  //setResLimitation( strToInt(dmodule.pResCatId1) );
   If ROOMSShowModalAsSelect(dmodule.pResCatId1,'',KeyValue,'0=0','') = mrOK Then  Begin
    If ExistsValue(rescat1_2.Text, [';'], KeyValue)
     Then SError('Nie mo¿na wybraæ ponownie tego samego zasobu')
@@ -1528,29 +1518,6 @@ begin
  ValidValues('ROOMS',Values,sql_ResCat1NAME,IDs);
  rescat1_2_value.Text := Values;
  rescat1_2.Text      := IDs;
-end;
-
-procedure TFDetails.setResLimitation(p_rescat_id: integer);
-  function getResIds: string;
-  begin
-    result    := '';
-    result := merge( result , L1.Text, ',');
-    result := merge( result , G1.Text, ',');
-    result := merge( result , rescat0_1.Text, ',');
-    result := merge( result , rescat1_1.Text, ',');
-    result := merge( result , iif(false,                '', iif(S1.Text='0','',S1.Text)    ), ',');
-    result := merge( result , iif(false,                '', F1.Text    ), ',');
-    result := merge( result , iif(false,                '', fmain.conperiod.Text    ), ',');
-    result := merge( result , iif(false,                '', fmain.getUserOrRoleID  ), ',');
-    result := replace(result,';',',');
-  end;
-begin
-  if wordCount(getResIds,[','])>=16 then
-    SError('Ze wzglêdu na liczbê wybranych zasobów (>=16), sprawdzenie dostêpnych kombinacji zasobów nie zostanie zostanie przeprowadzone, gdy¿ zajê³oby to zbyt wiele czasu' , showOnceaday)
-  else
-    dmodule.sql('begin tt_planner.set_res_limitation122 (:p_pla_id, :p_res_ids, :p_rescat_id ); end;'
-               ,'p_pla_id='+fmain.getUserOrRoleId+';p_res_ids='+getResIds+';p_rescat_id='+intToStr(p_rescat_id)
-    );
 end;
 
 procedure TFDetails.BSelectCombClick(Sender: TObject);

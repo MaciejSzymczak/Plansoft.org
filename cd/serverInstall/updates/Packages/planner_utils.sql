@@ -805,72 +805,81 @@ create or replace package body planner_utils is
   end;
 
   -----------------------------------------------------------------------------------------------------------------------------------------------------
-  procedure update_lgr (cla_id number) is
+  -- 2026-12: the lists of lecturers / groups / rooms of a class kept in CLASSES.CALC_* (varchar2(4000) since update 2026.12.21;
+  -- before: ids 255 and names 500 characters, cut in the middle of an id - edition of a class with many groups lost the
+  -- groups after the cut). Built in PL/SQL, not with LISTAGG: LISTAGG raises ORA-01489 above 4000 bytes (Oracle 11g has no
+  -- ON OVERFLOW TRUNCATE). A list longer than 4000 bytes is cut after the last whole item.
+  function cut_list (p varchar2) return varchar2 is
+    c_lgr_max constant pls_integer := 4000;
+    s varchar2(32767);
+    i pls_integer;
   begin
-    update classes
-         set    
-         calc_lecturers = 
-            substrb((select listagg(abbreviation,'; ') WITHIN GROUP (ORDER BY lec_cla.id)
-             from lecturers l,lec_cla  
-             where l.id =lec_id and is_child = 'N' and cla_id=classes.id), 1, 500)
-          ,calc_groups    = 
-            substrb((select listagg(abbreviation,'; ') WITHIN GROUP (ORDER BY gro_cla.id)
-             from groups g, gro_cla 
-             where g.id =gro_id and is_child = 'N' and cla_id=classes.id), 1, 500)
-         ,calc_rooms     = 
-            substrb((select listagg(r.name||' '||r.attribs_01,'; ') WITHIN GROUP (ORDER BY rom_cla.id)
-             from rooms r, rom_cla
-             where r.id = rom_id and is_child = 'N' and  cla_id=classes.id), 1, 500)
-         ,calc_lec_ids   = 
-            substrb((select listagg(l.id,';') WITHIN GROUP (ORDER BY lec_cla.id)
-             from lecturers l,lec_cla  
-             where l.id =lec_id and is_child = 'N' and cla_id=classes.id), 1, 255)
-         ,calc_gro_ids   = 
-            substrb((select listagg(g.id,';') WITHIN GROUP (ORDER BY gro_cla.id)
-             from groups g, gro_cla 
-             where g.id =gro_id and is_child = 'N' and cla_id=classes.id), 1, 255)
-         ,calc_rom_ids   = 
-            substrb((select listagg(r.id,';') WITHIN GROUP (ORDER BY rom_cla.id)
-             from rooms r, rom_cla
-             where r.id = rom_id and is_child = 'N' and  cla_id=classes.id), 1, 255)
-         ,calc_rescat_ids= 
-            substrb((select listagg(r.rescat_id,';') WITHIN GROUP (ORDER BY rom_cla.id)
-             from rooms r, rom_cla
-             where r.id = rom_id and is_child = 'N' and  cla_id=classes.id), 1, 255)
-     where id = cla_id;
+    if p is null or lengthb(p) <= c_lgr_max then return p; end if;
+    s := substrb(p, 1, c_lgr_max + 1);
+    i := instr(s, ';', -1);
+    if i > 1 then return rtrim(substr(s, 1, i - 1));
+             else return substrb(p, 1, c_lgr_max);
+    end if;
   end;
 
   -----------------------------------------------------------------------------------------------------------------------------------------------------
-  -- 2026-11: the values of update_lgr (the same SQL) for a class whose LEC_CLA / GRO_CLA / ROM_CLA rows exist but which is
-  -- not inserted into CLASSES yet - insert_classes inserts the class with them at once: no UPDATE after the INSERT (and no
-  -- second, technical row "U" in CLASSES_HISTORY for each class inserted)
+  -- the values of update_lgr for a class whose LEC_CLA / GRO_CLA / ROM_CLA rows exist (the class itself may not be inserted
+  -- into CLASSES yet - insert_classes inserts the class with them at once: no UPDATE after the INSERT and no second,
+  -- technical row "U" in CLASSES_HISTORY for each class inserted)
   procedure calc_lgr (pcla_id number
                      ,o_lecturers out varchar2, o_groups out varchar2, o_rooms out varchar2
                      ,o_lec_ids out varchar2, o_gro_ids out varchar2, o_rom_ids out varchar2, o_rescat_ids out varchar2) is
+    c_lgr_max constant pls_integer := 4000;
+    procedure add (io in out varchar2, pvalue varchar2, psep varchar2) is
+    begin
+      if pvalue is null then return; end if; -- like LISTAGG: null values are skipped
+      if io is null then io := pvalue;
+      elsif lengthb(io) + lengthb(psep) + nvl(lengthb(pvalue), 0) <= c_lgr_max then io := io || psep || pvalue;
+      end if;
+    end;
   begin
-    select substrb((select listagg(abbreviation,'; ') WITHIN GROUP (ORDER BY lec_cla.id)
-             from lecturers l,lec_cla
-             where l.id =lec_id and is_child = 'N' and cla_id=pcla_id), 1, 500)
-          ,substrb((select listagg(abbreviation,'; ') WITHIN GROUP (ORDER BY gro_cla.id)
-             from groups g, gro_cla
-             where g.id =gro_id and is_child = 'N' and cla_id=pcla_id), 1, 500)
-          ,substrb((select listagg(r.name||' '||r.attribs_01,'; ') WITHIN GROUP (ORDER BY rom_cla.id)
-             from rooms r, rom_cla
-             where r.id = rom_id and is_child = 'N' and  cla_id=pcla_id), 1, 500)
-          ,substrb((select listagg(l.id,';') WITHIN GROUP (ORDER BY lec_cla.id)
-             from lecturers l,lec_cla
-             where l.id =lec_id and is_child = 'N' and cla_id=pcla_id), 1, 255)
-          ,substrb((select listagg(g.id,';') WITHIN GROUP (ORDER BY gro_cla.id)
-             from groups g, gro_cla
-             where g.id =gro_id and is_child = 'N' and cla_id=pcla_id), 1, 255)
-          ,substrb((select listagg(r.id,';') WITHIN GROUP (ORDER BY rom_cla.id)
-             from rooms r, rom_cla
-             where r.id = rom_id and is_child = 'N' and  cla_id=pcla_id), 1, 255)
-          ,substrb((select listagg(r.rescat_id,';') WITHIN GROUP (ORDER BY rom_cla.id)
-             from rooms r, rom_cla
-             where r.id = rom_id and is_child = 'N' and  cla_id=pcla_id), 1, 255)
-      into o_lecturers, o_groups, o_rooms, o_lec_ids, o_gro_ids, o_rom_ids, o_rescat_ids
-      from dual;
+    o_lecturers := null; o_groups := null; o_rooms := null;
+    o_lec_ids := null; o_gro_ids := null; o_rom_ids := null; o_rescat_ids := null;
+    for r in (select l.abbreviation, l.id
+                from lecturers l, lec_cla
+               where l.id = lec_id and is_child = 'N' and cla_id = pcla_id
+               order by lec_cla.id) loop
+      add(o_lecturers, r.abbreviation, '; ');
+      add(o_lec_ids, to_char(r.id), ';');
+    end loop;
+    for r in (select g.abbreviation, g.id
+                from groups g, gro_cla
+               where g.id = gro_id and is_child = 'N' and cla_id = pcla_id
+               order by gro_cla.id) loop
+      add(o_groups, r.abbreviation, '; ');
+      add(o_gro_ids, to_char(r.id), ';');
+    end loop;
+    for r in (select r.name || ' ' || r.attribs_01 name, r.id, r.rescat_id
+                from rooms r, rom_cla
+               where r.id = rom_id and is_child = 'N' and cla_id = pcla_id
+               order by rom_cla.id) loop
+      add(o_rooms, r.name, '; ');
+      add(o_rom_ids, to_char(r.id), ';');
+      add(o_rescat_ids, to_char(r.rescat_id), ';');
+    end loop;
+  end;
+
+  -----------------------------------------------------------------------------------------------------------------------------------------------------
+  procedure update_lgr (cla_id number) is
+    vlecturers classes.calc_lecturers%type; vgroups  classes.calc_groups%type;  vrooms  classes.calc_rooms%type;
+    vlec_ids   classes.calc_lec_ids%type;   vgro_ids classes.calc_gro_ids%type; vrom_ids classes.calc_rom_ids%type;
+    vrescat_ids classes.calc_rescat_ids%type;
+  begin
+    calc_lgr(cla_id, vlecturers, vgroups, vrooms, vlec_ids, vgro_ids, vrom_ids, vrescat_ids);
+    update classes
+       set calc_lecturers  = vlecturers
+         , calc_groups     = vgroups
+         , calc_rooms      = vrooms
+         , calc_lec_ids    = vlec_ids
+         , calc_gro_ids    = vgro_ids
+         , calc_rom_ids    = vrom_ids
+         , calc_rescat_ids = vrescat_ids
+     where id = update_lgr.cla_id;
   end;
 
   -----------------------------------------------------------------------------------------------------------------------------------------------------
@@ -900,13 +909,13 @@ create or replace package body planner_utils is
 
     vday date := pday;
 
-    vcalc_lecturers  classes.calc_lecturers%type  := substrb(pcalc_lecturers,  1, 500);
-    vcalc_groups     classes.calc_groups%type     := substrb(pcalc_groups,     1, 500); 
-    vcalc_rooms      classes.calc_rooms%type      := substrb(pcalc_rooms,      1, 500); 
-    vcalc_lec_ids    classes.calc_lec_ids%type    := substrb(pcalc_lec_ids,    1, 255);
-    vcalc_gro_ids    classes.calc_gro_ids%type    := substrb(pcalc_gro_ids,    1, 255); 
-    vcalc_rom_ids    classes.calc_rom_ids%type    := substrb(pcalc_rom_ids,    1, 255); 
-    vcalc_rescat_ids classes.calc_rescat_ids%type := substrb(pcalc_rescat_ids, 1, 255); 
+    vcalc_lecturers  classes.calc_lecturers%type  := cut_list(pcalc_lecturers);
+    vcalc_groups     classes.calc_groups%type     := cut_list(pcalc_groups); 
+    vcalc_rooms      classes.calc_rooms%type      := cut_list(pcalc_rooms); 
+    vcalc_lec_ids    classes.calc_lec_ids%type    := cut_list(pcalc_lec_ids);
+    vcalc_gro_ids    classes.calc_gro_ids%type    := cut_list(pcalc_gro_ids); 
+    vcalc_rom_ids    classes.calc_rom_ids%type    := cut_list(pcalc_rom_ids); 
+    vcalc_rescat_ids classes.calc_rescat_ids%type := cut_list(pcalc_rescat_ids); 
     pno_conflict_flag varchar2(1) := null;
 
     cla_seq_nextval number;
@@ -960,18 +969,30 @@ create or replace package body planner_utils is
     procedure IdsIntoHelper (lec varchar2, gro varchar2, res varchar2, sub varchar2, frm varchar2) is
       ids  t_number_list := NEW t_number_list();
       cnt  number;
-      tmp  varchar2(4000);
+      -- 2026-12: 32767 (was 4000: ORA-06502 for a class with ~500 groups and its lecturers / rooms); single-pass split
+      -- (xxmsz_tools.extractword re-walks the string for every word and has a 5000-character buffer)
+      tmp  varchar2(32767);
+      vpos   pls_integer;
+      vstart pls_integer := 1;
     begin
       delete from HELPER_RES;          
       tmp := Xxmsz_Tools.merge(lec, gro, ';');
       tmp := Xxmsz_Tools.merge(tmp, res, ';');
       tmp := Xxmsz_Tools.merge(tmp, sub, ';');
       tmp := Xxmsz_Tools.merge(tmp, frm, ';');          
-      for t in 1 .. xxmsz_tools.wordcount(tmp, ';') loop
-          cnt:=nvl(ids.last,0)+1;
-          ids.extend;
-          ids(cnt) := xxmsz_tools.extractword(t,tmp,';');
-      end loop;          
+      if tmp is not null then
+        tmp := tmp || ';';
+        loop
+          vpos := instr(tmp, ';', vstart);
+          exit when vpos = 0;
+          if vpos > vstart then
+            cnt:=nvl(ids.last,0)+1;
+            ids.extend;
+            ids(cnt) := substr(tmp, vstart, vpos - vstart);
+          end if;
+          vstart := vpos + 1;
+        end loop;
+      end if;
       insert into HELPER_RES (id)
       select value(x) from table(ids) x;
       ids.delete;
@@ -1021,6 +1042,14 @@ create or replace package body planner_utils is
 
   ----------------------------------------------------------------------------------------  
   begin
+
+    -- 2026-12: the lists of ids are kept in CLASSES.CALC_*_IDS varchar2(4000) - a longer list would be cut (and the program
+    -- reads the class for edition from these columns). The program allows at most 500 objects of one type (DM.maxInClass).
+    if lengthb(pcalc_lec_ids) > 4000 or lengthb(pcalc_gro_ids) > 4000 or lengthb(pcalc_rom_ids) > 4000 then
+      raise_application_error(-20062, 'Zbyt wiele obiektow w jednym zajeciu (dlugosc listy identyfikatorow: wykladowcy '
+        || nvl(lengthb(pcalc_lec_ids), 0) || ', grupy ' || nvl(lengthb(pcalc_gro_ids), 0) || ', zasoby ' || nvl(lengthb(pcalc_rom_ids), 0)
+        || ' znakow). Maksymalnie 4000 znakow.');
+    end if;
 
     if planner_utils_ext.before_insert_classes(
                           vday
@@ -1134,7 +1163,7 @@ create or replace package body planner_utils is
       -- single-pass split, unlike xxmsz_tools.extractword which re-walks the string from
       -- position 1 on every call (O(n) per call -> O(n^2) to extract all n words one by one)
       procedure split_words(p_str varchar2, p_sep varchar2, p_tab out nocopy t_str_tab, p_cnt out pls_integer) is
-        v_str   varchar2(4000) := p_str || p_sep;
+        v_str   varchar2(32767) := p_str || p_sep; -- 2026-12: was 4000
         v_pos   pls_integer;
         v_start pls_integer := 1;
       begin
@@ -1371,68 +1400,34 @@ create or replace package body planner_utils is
 
   -----------------------------------------------------------------------------------------------------------------------------------------------------
   procedure update_lgrs is
+    vlecturers classes.calc_lecturers%type; vgroups  classes.calc_groups%type;  vrooms  classes.calc_rooms%type;
+    vlec_ids   classes.calc_lec_ids%type;   vgro_ids classes.calc_gro_ids%type; vrom_ids classes.calc_rom_ids%type;
+    vrescat_ids classes.calc_rescat_ids%type;
   begin
     disable_trial;
-    update classes
-         set    
-         calc_lecturers = 
-            substrb((select listagg(abbreviation,'; ') WITHIN GROUP (ORDER BY lec_cla.id)
-             from lecturers l,lec_cla  
-             where l.id =lec_id and is_child = 'N' and cla_id=classes.id), 1, 500)
-          ,calc_groups    = 
-            substrb((select listagg(abbreviation,'; ') WITHIN GROUP (ORDER BY gro_cla.id)
-             from groups g, gro_cla 
-             where g.id =gro_id and is_child = 'N' and cla_id=classes.id), 1, 500)
-         ,calc_rooms     = 
-            substrb((select listagg(r.name||' '||r.attribs_01,'; ') WITHIN GROUP (ORDER BY rom_cla.id)
-             from rooms r, rom_cla
-             where r.id = rom_id and is_child = 'N' and  cla_id=classes.id), 1, 500)
-         ,calc_lec_ids   = 
-            substrb((select listagg(l.id,';') WITHIN GROUP (ORDER BY lec_cla.id)
-             from lecturers l,lec_cla  
-             where l.id =lec_id and is_child = 'N' and cla_id=classes.id), 1, 255)
-         ,calc_gro_ids   = 
-            substrb((select listagg(g.id,';') WITHIN GROUP (ORDER BY gro_cla.id)
-             from groups g, gro_cla 
-             where g.id =gro_id and is_child = 'N' and cla_id=classes.id), 1, 255)
-         ,calc_rom_ids   = 
-            substrb((select listagg(r.id,';') WITHIN GROUP (ORDER BY rom_cla.id)
-             from rooms r, rom_cla
-             where r.id = rom_id and is_child = 'N' and  cla_id=classes.id), 1, 255)
-         ,calc_rescat_ids= 
-            substrb((select listagg(r.rescat_id,';') WITHIN GROUP (ORDER BY rom_cla.id)
-             from rooms r, rom_cla
-             where r.id = rom_id and is_child = 'N' and  cla_id=classes.id), 1, 255)
-     where             
-          nvl(calc_lecturers,'null') <> 
-            substrb(nvl((select listagg(abbreviation,'; ') WITHIN GROUP (ORDER BY lec_cla.id)
-             from lecturers l,lec_cla  
-             where l.id =lec_id and is_child = 'N' and cla_id=classes.id),'null'), 1, 500) 
-          or nvl(calc_groups,'null')    <> 
-            substrb(nvl((select listagg(abbreviation,'; ') WITHIN GROUP (ORDER BY gro_cla.id)
-             from groups g, gro_cla 
-             where g.id =gro_id and is_child = 'N' and cla_id=classes.id),'null'), 1, 500) 
-         or nvl(calc_rooms,'null')     <> 
-            substrb(nvl((select listagg(r.name||' '||r.attribs_01,'; ') WITHIN GROUP (ORDER BY rom_cla.id)
-             from rooms r, rom_cla
-             where r.id = rom_id and is_child = 'N' and  cla_id=classes.id),'null'), 1, 500) 
-         or nvl(calc_lec_ids,'null')   <>
-            substrb(nvl((select listagg(l.id,';') WITHIN GROUP (ORDER BY lec_cla.id)
-             from lecturers l,lec_cla  
-             where l.id =lec_id and is_child = 'N' and cla_id=classes.id),'null'), 1, 255) 
-         or nvl(calc_gro_ids,'null')   <> 
-            substrb(nvl((select listagg(g.id,';') WITHIN GROUP (ORDER BY gro_cla.id)
-             from groups g, gro_cla 
-             where g.id =gro_id and is_child = 'N' and cla_id=classes.id),'null'), 1, 255) 
-         or nvl(calc_rom_ids,'null')   <> 
-            substrb(nvl((select listagg(r.id,';') WITHIN GROUP (ORDER BY rom_cla.id)
-             from rooms r, rom_cla
-             where r.id = rom_id and is_child = 'N' and  cla_id=classes.id),'null'), 1,255) 
-         or nvl(calc_rescat_ids,'null') <> 
-            substrb(nvl((select listagg(r.rescat_id,';') WITHIN GROUP (ORDER BY rom_cla.id)
-             from rooms r, rom_cla
-             where r.id = rom_id and is_child = 'N' and  cla_id=classes.id),'null'), 1, 255);
-     commit;
+    -- 2026-12: calc_lgr instead of LISTAGG (ORA-01489 above 4000 bytes); only the classes with changed values are updated
+    for c in (select id, calc_lecturers, calc_groups, calc_rooms, calc_lec_ids, calc_gro_ids, calc_rom_ids, calc_rescat_ids
+                from classes) loop
+      calc_lgr(c.id, vlecturers, vgroups, vrooms, vlec_ids, vgro_ids, vrom_ids, vrescat_ids);
+      if    nvl(c.calc_lecturers,'null')  <> nvl(vlecturers,'null')
+         or nvl(c.calc_groups,'null')     <> nvl(vgroups,'null')
+         or nvl(c.calc_rooms,'null')      <> nvl(vrooms,'null')
+         or nvl(c.calc_lec_ids,'null')    <> nvl(vlec_ids,'null')
+         or nvl(c.calc_gro_ids,'null')    <> nvl(vgro_ids,'null')
+         or nvl(c.calc_rom_ids,'null')    <> nvl(vrom_ids,'null')
+         or nvl(c.calc_rescat_ids,'null') <> nvl(vrescat_ids,'null') then
+        update classes
+           set calc_lecturers  = vlecturers
+             , calc_groups     = vgroups
+             , calc_rooms      = vrooms
+             , calc_lec_ids    = vlec_ids
+             , calc_gro_ids    = vgro_ids
+             , calc_rom_ids    = vrom_ids
+             , calc_rescat_ids = vrescat_ids
+         where id = c.id;
+      end if;
+    end loop;
+    commit;
     enable_trial;
   end;
 

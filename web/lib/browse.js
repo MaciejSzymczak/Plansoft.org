@@ -4,57 +4,64 @@
 'use strict';
 const db = require('./db');
 const { searchFilter } = require('./search');
+const attributes = require('./attributes');
+const records = require('./records');
 
 // pola formularza; type: text | textarea | number | colour | check | lookup (lookup: nazwa z LOOKUPS)
 const ENTITIES = {
   L: {
-    table: 'lecturers', title: 'Wykładowcy', one: 'wykładowca', search: 'LECTURERS',
+    table: 'lecturers', title: 'Wykładowcy', one: 'wykładowca', search: 'LECTURERS', form: 'FBrowseLECTURERS', classesField: 'L',
     pla: 'lec_pla', plaCol: 'lec_id', plaSeq: 'lecpla_seq', resType: 'LEC', depType: 'L', exclusions: true,
     // zakładka zależności tylko przy włączonej hierarchii (Ustawienia globalne; jak RightPage.Visible w Delphi)
     hierarchyParam: 'CHILDS_AND_PARENTS_LEC', hierarchyDefault: '-',
     order: { default: 'lecturers.last_name, lecturers.first_name' },
     name: `trim(lecturers.title||' '||lecturers.last_name||' '||lecturers.first_name)`,
     fields: [
-      { name: 'TITLE', label: 'Tytuł' },
-      { name: 'ABBREVIATION', label: 'Skrót' },
-      { name: 'FIRST_NAME', label: 'Imię' },
+      // wymagane jak TFBrowseLECTURERS.CheckRecord: skrót, tytuł, imię, nazwisko, jednostka
+      { name: 'TITLE', label: 'Tytuł', required: true },
+      { name: 'ABBREVIATION', label: 'Skrót', required: true },
+      { name: 'FIRST_NAME', label: 'Imię', required: true },
       { name: 'LAST_NAME', label: 'Nazwisko', required: true },
       { name: 'COLOUR', label: 'Kolor', type: 'colour' },
       { name: 'DESC1', label: 'Przedmioty', type: 'textarea', hint: 'Przedmioty w formacie "#Matematyka #Fizyka" - potem wyszukuj wykładowców wpisując #nazwa przedmiotu' },
       { name: 'DESC2', label: 'Słowa kluczowe', hint: 'Słowa kluczowe w formacie "#ABD, #XYZ" - potem wyszukuj wykładowców wpisując #słowo' },
-      { name: 'ORGUNI_ID', label: 'Jedn. organizacyjna', type: 'lookup', lookup: 'ORG' },
+      { name: 'ORGUNI_ID', label: 'Jedn. organizacyjna', type: 'lookup', lookup: 'ORG', required: true },
       { name: 'EMAIL', label: 'Email' },
-      { name: 'ROL_ID', label: 'Portal', type: 'lookup', lookup: 'PLANNER' },
-      { name: 'DIFF_NOTIFICATIONS', label: 'Email o zmianach', type: 'check' },
+      // pole "Portal" (ROL_ID) jest w Delphi ukryte - nie pokazujemy go
+      { name: 'DIFF_NOTIFICATIONS', label: 'Email o zmianach', type: 'check', hint: 'Wysyłaj do tego wykładowcy email o zmianach w rozkładach zajęć' },
       { name: 'INTEGRATION_ID', label: 'ID integracji' },
     ],
     columns: ['ABBREVIATION', 'COLOUR', 'TITLE', 'FIRST_NAME', 'LAST_NAME', 'ID', 'ORG_NAME', 'ORG_CODE', 'DESC1', 'DESC2', 'INTEGRATION_ID', 'DIFF_NOTIFICATIONS', 'EMAIL', 'DIFF_MESSAGE'],
     extra: { DIFF_MESSAGE: { label: 'Błąd podczas powiadamiania', expr: 'lecturers.diff_message' } },
+    validate: v => (v('DIFF_NOTIFICATIONS') === '+' && !v('EMAIL') ? ['EMAIL jest polem wymaganym, gdy zaznaczono pole wyboru POWIADOMIENIA EMAIL'] : []),
+    // "Dostęp" po dodaniu: nazwa rekordu jak w FSharing.init
   },
   G: {
-    table: 'groups', title: 'Grupy', one: 'grupa', search: 'GROUPS',
+    table: 'groups', title: 'Grupy', one: 'grupa', search: 'GROUPS', form: 'FBrowseGROUPS', classesField: 'G',
     pla: 'gro_pla', plaCol: 'gro_id', plaSeq: 'gropla_seq', resType: 'GRO', depType: 'G', exclusions: true,
     hierarchyParam: 'CHILDS_AND_PARENTS_GRO', hierarchyDefault: '+',
     order: { default: 'nvl(groups.abbreviation, groups.name)' },
     name: 'nvl(groups.abbreviation, groups.name)',
     filter: { name: 'GROUP_TYPE', label: 'Typ grupy', lookup: 'GROUP_TYPE' },
     fields: [
-      { name: 'ABBREVIATION', label: 'Skrót' },
-      { name: 'NAME', label: 'Nazwa', required: true },
-      { name: 'NUMBER_OF_PEOPLES', label: 'Liczność', type: 'number' },
+      // wymagane jak TFBrowseGROUPS.CheckRecord: skrót, liczność, jednostka; "Automatycznie" - skrót = Id rekordu
+      { name: 'ABBREVIATION', label: 'Skrót', required: true, autoId: true },
+      { name: 'NAME', label: 'Nazwa' },
+      { name: 'NUMBER_OF_PEOPLES', label: 'Liczność', type: 'number', required: true },
       { name: 'COLOUR', label: 'Kolor', type: 'colour' },
       { name: 'DESC1', label: 'Dodatkowy opis' },
       { name: 'DESC2', label: 'Słowa kluczowe' },
       { name: 'GROUP_TYPE', label: 'Typ', type: 'lookup', lookup: 'GROUP_TYPE' },
       { name: 'EMAIL', label: 'Email' },
-      { name: 'ROL_ID', label: 'Planowanie przez przeglądarkę', type: 'lookup', lookup: 'PLANNER' },
-      { name: 'ORGUNI_ID', label: 'Jedn. organizacyjna', type: 'lookup', lookup: 'ORG' },
+      // autoryzacja: tylko autoryzacje bieżącego użytkownika (BSelectROL_IDClick: ROL_PLA)
+      { name: 'ROL_ID', label: 'Planowanie przez przeglądarkę', type: 'lookup', lookup: 'MY_ROLE' },
+      { name: 'ORGUNI_ID', label: 'Jedn. organizacyjna', type: 'lookup', lookup: 'ORG', required: true },
       { name: 'INTEGRATION_ID', label: 'ID integracji' },
     ],
     columns: ['ABBREVIATION', 'COLOUR', 'NAME', 'GROUP_TYPE', 'NUMBER_OF_PEOPLES', 'DESC1', 'DESC2', 'ORG_NAME', 'ORG_CODE', 'ID', 'CREATED_BY', 'CREATION_DATE', 'INTEGRATION_ID'],
   },
   S: {
-    table: 'rooms', title: 'Zasoby', one: 'zasób', search: 'ROOMS',
+    table: 'rooms', title: 'Zasoby', one: 'zasób', search: 'ROOMS', form: 'FBrowseROOMS', classesField: 'S',
     pla: 'rom_pla', plaCol: 'rom_id', plaSeq: 'rompla_seq', resType: 'ROM', depType: 'R', exclusions: true,
     hierarchyParam: 'CHILDS_AND_PARENTS_ROM', hierarchyDefault: '-',
     order: { default: 'rooms.name' },
@@ -66,32 +73,33 @@ const ENTITIES = {
       { name: 'DESC1', label: 'Wyposażenie' },
       { name: 'DESC2', label: 'Słowa kluczowe' },
       { name: 'RESCAT_ID', label: 'Kategoria', type: 'lookup', lookup: 'RESCAT', required: true },
-      { name: 'GOOGLE_LOCATION', label: 'Lokalizacja (Google)' },
-      { name: 'ORGUNI_ID', label: 'Jedn. organizacyjna', type: 'lookup', lookup: 'ORG' },
+      { name: 'GOOGLE_LOCATION', label: 'Lokalizacja (Google)', type: 'map', hint: 'Położenie na mapie: szerokość i długość geograficzna, np. 52.173879,21.052895 (wyszukasz je np. na www.latlong.net)' },
+      { name: 'ORGUNI_ID', label: 'Jedn. organizacyjna', type: 'lookup', lookup: 'ORG', required: true },
       { name: 'INTEGRATION_ID', label: 'ID integracji' },
     ],
     columns: ['NAME', 'COLOUR', 'RESCAT_ID', 'DESC1', 'DESC2', 'ORG_NAME', 'ORG_CODE', 'ID', 'INTEGRATION_ID'],
   },
   SUB: {
-    table: 'subjects', title: 'Przedmioty', one: 'przedmiot', pla: 'sub_pla', plaCol: 'sub_id', plaSeq: 'subpla_seq',
+    table: 'subjects', title: 'Przedmioty', one: 'przedmiot', pla: 'sub_pla', plaCol: 'sub_id', plaSeq: 'subpla_seq', form: 'FBrowseSUBJECTS', classesField: 'SUB', topics: true,
     // hierarchia przedmiotów bez sprawdzania konfliktów i przeliczania zależności zajęć (przedmiot nie jest zasobem)
     resType: null, depType: null,
     search: `org_units.name||org_units.code||subjects.name||subjects.abbreviation||subjects.desc1||subjects.desc2||'#'||subjects.integration_id||'#'`,
     order: { default: 'subjects.name' },
     fields: [
+      // wymagane jak TFBrowseSUBJECTS.CheckRecord: skrót, nazwa, jednostka
       { name: 'ABBREVIATION', label: 'Skrót', required: true },
-      { name: 'NAME', label: 'Nazwa' },
+      { name: 'NAME', label: 'Nazwa', required: true },
       { name: 'COLOUR', label: 'Kolor', type: 'colour' },
       { name: 'DESC1', label: 'Kierunki' },
       { name: 'DESC2', label: 'Słowa kluczowe' },
-      { name: 'ORGUNI_ID', label: 'Jedn. organizacyjna', type: 'lookup', lookup: 'ORG' },
+      { name: 'ORGUNI_ID', label: 'Jedn. organizacyjna', type: 'lookup', lookup: 'ORG', required: true },
       { name: 'DIFF_NOTIFICATIONS', label: 'Email o zmianach', type: 'check' },
       { name: 'INTEGRATION_ID', label: 'ID integracji' },
     ],
     columns: ['ABBREVIATION', 'COLOUR', 'NAME', 'ORG_NAME', 'ORG_CODE', 'ID', 'DESC1', 'DESC2', 'INTEGRATION_ID', 'DIFF_NOTIFICATIONS'],
   },
   FOR: {
-    table: 'forms', title: 'Formy zajęć / rodzaje rezerwacji terminów', one: 'forma', pla: 'for_pla', plaCol: 'for_id', plaSeq: 'forpla_seq',
+    table: 'forms', title: 'Formy zajęć / rodzaje rezerwacji terminów', one: 'forma', pla: 'for_pla', plaCol: 'for_id', plaSeq: 'forpla_seq', form: 'FBrowseFORMS', classesField: 'FOR',
     orgCol: null, noHierarchy: true,
     search: `forms.name||forms.abbreviation||forms.desc1||forms.desc2||'#'||forms.integration_id||'#'`,
     order: { default: 'forms.sort_order_on_reports, forms.name' },
@@ -103,13 +111,14 @@ const ENTITIES = {
       { name: 'KIND', label: 'Rodzaj', type: 'lookup', lookup: 'FORM_KIND', required: true, default: 'C' },
       { name: 'SORT_ORDER_ON_REPORTS', label: 'Porządek sortowania', type: 'number' },
       { name: 'DESC1', label: 'Opis' },
-      { name: 'DESC2', label: 'Słowa kluczowe' },
+      // nowa forma: słowo kluczowe #Pensum (TFBrowseFORMS.DefaultValues)
+      { name: 'DESC2', label: 'Słowa kluczowe', default: '#Pensum' },
       { name: 'INTEGRATION_ID', label: 'ID integracji' },
     ],
     columns: ['ABBREVIATION', 'COLOUR', 'NAME', 'ID', 'KIND', 'SORT_ORDER_ON_REPORTS', 'DESC1', 'DESC2', 'INTEGRATION_ID'],
   },
   PER: {
-    table: 'periods', title: 'Okresy', one: 'okres', pla: 'per_pla', plaCol: 'per_id', plaSeq: 'perpla_seq',
+    table: 'periods', title: 'Okresy', one: 'okres', pla: 'per_pla', plaCol: 'per_id', plaSeq: 'perpla_seq', form: 'FBrowsePERIODS', weeks: true,
     orgCol: 'per_orguni_id', noHierarchy: true, search: 'PERIODS',
     order: { default: 'periods.date_from desc, periods.name' },
     // tygodnie okresów (SUB_PERIOD_PARENT) widoczne tylko po zaznaczeniu "Pokaż tygodnie"
@@ -150,9 +159,45 @@ const ENTITIES = {
     columns: ['NAME', 'DATE_FROM', 'DATE_TO', 'HOURS_PER_DAY', 'SHOW_MON', 'SHOW_TUE', 'SHOW_WED', 'SHOW_THU', 'SHOW_FRI', 'SHOW_SAT', 'SHOW_SUN',
       'CREATED_BY', 'LOCKED_FLAG', 'ROL_ID', 'ID', 'INTEGRATION_ID', 'ORG_NAME'],
   },
+  // jednostki organizacyjne (FBrowseORG_UNITS): tylko z uprawnieniem "Edycja struktury organizacyjnej" (EDIT_ORG_UNITS);
+  // kod struktury = kod struktury jednostki nadrzędnej + '.' + kod (QueryBeforePost), po zapisie przeliczany dla wszystkich
+  // jednostek (CheckDB przy zamykaniu okna); filtr "Jedn. org." - jednostka z podrzędnymi
+  ORG: {
+    table: 'org_units', title: 'Jednostki organizacyjne', one: 'jednostka organizacyjna', pla: null, orgCol: null, orgFilterCol: 'id',
+    noHierarchy: true, form: 'FBrowseORG_UNITS', seq: 'orguni_seq', requires: 'editOrgUnits',
+    requiresMessage: 'Ta funkcja może być uruchamiana tylko przez użytkownika o uprawnieniach "Edycja struktury organizacyjnej"',
+    search: `org_units.name||org_units.code||org_units.struct_code||org_units.unit_type||org_units.desc1||org_units.desc2`,
+    order: { default: 'org_units.struct_code' },
+    fields: [
+      { name: 'NAME', label: 'Nazwa', required: true },
+      { name: 'CODE', label: 'Kod', required: true, hint: 'Kod jednostki - część kodu struktury (np. PK.M.M-01)' },
+      { name: 'PARENT_ID', label: 'Jedn. nadrzędna', type: 'lookup', lookup: 'ORG' },
+      { name: 'UNIT_TYPE', label: 'Typ jednostki' },
+      { name: 'DESC1', label: 'Dodatkowy opis 1' },
+      { name: 'DESC2', label: 'Dodatkowy opis 2' },
+    ],
+    columns: ['NAME', 'CODE', 'PARENT_ID', 'STRUCT_CODE', 'ID', 'UNIT_TYPE', 'DESC1', 'DESC2'],
+    extra: { STRUCT_CODE: { label: 'Kod struktury', expr: 'org_units.struct_code' } },
+    validate: (v, cur) => (cur && v('PARENT_ID') && Number(v('PARENT_ID')) === cur.id ? ['Jednostka nie może być nadrzędna sama dla siebie'] : []),
+    // przyciski formularza: wykładowcy, przedmioty, grupy, zasoby tej jednostki (BUpdChild1..5)
+    children: [['L', 'Wykładowcy'], ['SUB', 'Przedmioty'], ['G', 'Grupy'], ['S', 'Zasoby']],
+  },
+  // kategorie zasobów (FBrowseRESOURCE_CATEGORIES): zmiany tylko administrator; kategorii systemowych (id < 0) nie można usunąć
+  RESCAT: {
+    table: 'resource_categories', title: 'Kategorie zasobów', one: 'kategoria zasobów', pla: null, orgCol: null, noHierarchy: true,
+    form: 'FBrowseRESOURCE_CATEGORIES', seq: 'rescat_seq', adminWrite: true, protectNegative: true,
+    search: `resource_categories.name||resource_categories.desc1||resource_categories.desc2`,
+    order: { default: 'resource_categories.name' },
+    fields: [
+      { name: 'NAME', label: 'Nazwa', required: true },
+      ...Array.from({ length: 10 }, (_, i) => ({ name: `DESC${i + 1}`, label: `Opis ${i + 1}` })),
+    ],
+    columns: ['NAME', 'DESC1', 'DESC2', 'DESC3', 'DESC4', 'DESC5', 'DESC6', 'DESC7', 'DESC8', 'DESC9', 'DESC10', 'ID'],
+    children: [['S', 'Zasoby', 'filter']],
+  },
   // siatka godzinowa (FBrowseGRIDS): wspólna dla wszystkich planistów - bez tabeli uprawnień XXX_PLA
   GRID: {
-    table: 'grids', title: 'Siatka godzinowa', one: 'godzina siatki', pla: null, orgCol: null, noHierarchy: true,
+    table: 'grids', title: 'Siatka godzinowa', one: 'godzina siatki', pla: null, orgCol: null, noHierarchy: true, form: 'FBrowseGRIDS',
     search: `grids.caption||'#'||grids.no||'#'||grids.hour_from||grids.hour_to`,
     order: { default: 'grids.no' },
     fields: [
@@ -196,6 +241,8 @@ const GRID_PRESETS = {
 const LOOKUPS = {
   ORG: { list: `select id code, substr(name||' ('||struct_code||')',1,100) name from org_units where %Q order by name`, search: `name||code||struct_code`, numeric: true },
   PLANNER: { list: `select id code, name from planners where %Q order by name`, search: 'name', numeric: true },
+  // autoryzacje bieżącego użytkownika (ROL_PLA) - :me z sesji
+  MY_ROLE: { list: `select id code, name from planners where id in (select rol_id from rol_pla where pla_id = :me) and %Q order by name`, search: 'name', numeric: true, me: true },
   GROUP_TYPE: { list: `select code, name from lookups_group_type where %Q order by name`, search: 'name||code' },
   // godziny siatki (FHideRows: select no, caption from grids)
   GRID_HOURS: { list: `select no code, caption name from grids where %Q order by no`, search: 'caption', numeric: true },
@@ -220,10 +267,11 @@ function httpError(status, message) { return Object.assign(new Error(message), {
 // uprawnienia planisty z tabeli PLANNERS (wczytywane raz na sesję, jak przy logowaniu w UFMain.pas)
 async function plannerFlags(s) {
   if (!s.flags) {
-    const r = (await db.query(s.pool, `select is_integrated, is_admin, edit_obj_permissions, edit_sharing from planners where id = :id`, { id: s.plannerId }))[0] || {};
+    const r = (await db.query(s.pool, `select is_integrated, is_admin, edit_obj_permissions, edit_sharing, edit_flex, edit_org_units from planners where id = :id`, { id: s.plannerId }))[0] || {};
     s.flags = {
       integrated: r.IS_INTEGRATED === '+', admin: r.IS_ADMIN === '+',
-      editPermissions: r.EDIT_OBJ_PERMISSIONS === '+', editSharing: r.EDIT_SHARING === '+',
+      editPermissions: r.EDIT_OBJ_PERMISSIONS === '+', editSharing: r.EDIT_SHARING === '+', editFlex: r.EDIT_FLEX === '+',
+      editOrgUnits: r.EDIT_ORG_UNITS === '+',
     };
   }
   return s.flags;
@@ -281,13 +329,19 @@ function selectList(e) {
     orgCol(e) ? 'org_units.name org_name, org_units.struct_code org_code' : 'null org_name, null org_code',
     ...Object.entries(e.extra || {}).map(([k, x]) => `${x.expr} ${k}`),
     e.pla ? `(select nvl(max(access_type), 'E') from ${e.pla} x where x.${e.plaCol} = ${t}.id and x.pla_id = :pla) access_type` : `'E' access_type`,
-    ...e.fields.filter(f => f.type === 'lookup' && f.lookup !== 'ORG').map(f => lookupExpr(t, f)),
+    // jednostka rekordu - z połączenia z org_units; inne pola typu ORG (np. jednostka nadrzędna) - podzapytanie
+    ...e.fields.filter(f => f.type === 'lookup' && !isOwnOrg(e, f)).map(f => lookupExpr(t, f)),
+    // atrybuty (ATTRIBS_/ATTRIBN_/ATTRIBD_), poza kolumnami używanymi jako zwykłe pola (np. ATTRIBS_13..15 okresu)
+    ...(e.form ? attributes.selectColumns(t).filter(x => !cols.has(x.trim().split(/[ .]/).pop().toUpperCase())) : []),
   ].join(', ');
 }
 
+const isOwnOrg = (e, f) => f.lookup === 'ORG' && f.name.toLowerCase() === orgCol(e);
+
 function lookupExpr(t, f) {
   const c = `${t}.${f.name.toLowerCase()}`;
-  if (f.lookup === 'PLANNER') return `(select name from planners where id = ${c}) ${f.name}_DSP`;
+  if (f.lookup === 'ORG') return `(select x.name from org_units x where x.id = ${c}) ${f.name}_DSP`;
+  if (f.lookup === 'PLANNER' || f.lookup === 'MY_ROLE') return `(select name from planners where id = ${c}) ${f.name}_DSP`;
   if (f.lookup === 'GROUP_TYPE') return `(select name from lookups_group_type where code = ${c}) ${f.name}_DSP`;
   if (f.lookup === 'RESCAT') return `(select name from resource_categories where id = ${c}) ${f.name}_DSP`;
   if (f.lookup === 'PERIOD') return `(select name from periods where id = ${c}) ${f.name}_DSP`;
@@ -297,7 +351,7 @@ function lookupExpr(t, f) {
 }
 
 // wartość do zapisu: daty jako tekst RRRR-MM-DD
-const bindExpr = (e, c) => (fieldOf(e, c).type === 'date' ? `to_date(:${c}, 'YYYY-MM-DD')` : ':' + c);
+const bindExpr = (e, c) => (fieldOf(e, c).type === 'date' || (attributes.isAttr(c) && c[6] === 'D') ? `to_date(:${c}, 'YYYY-MM-DD')` : ':' + c);
 
 function rowOut(e, r) {
   const out = { id: r.ID, readOnly: r.ACCESS_TYPE === 'R', values: {}, display: {} };
@@ -305,22 +359,25 @@ function rowOut(e, r) {
     let v = r[f.name] ?? null;
     if (f.type === 'colour') v = delphiToHex(v);
     out.values[f.name] = v;
-    if (f.type === 'lookup') out.display[f.name] = f.lookup === 'ORG' ? r.ORG_NAME : r[f.name + '_DSP'] ?? null;
+    if (f.type === 'lookup') out.display[f.name] = isOwnOrg(e, f) ? r.ORG_NAME : r[f.name + '_DSP'] ?? null;
   }
   for (const c of e.columns) if (!(c in out.values)) out.values[c] = r[c] ?? null;
+  // atrybuty: tylko wypełnione (pozostałe są puste)
+  if (e.form) for (const c of attributes.ALL) if (!(c in out.values) && r[c] !== null && r[c] !== undefined) out.values[c] = r[c];
   return out;
 }
 
 async function list(s, e, url) {
+  await checkOpen(s, e);
   const binds = e.pla ? { pla: plaId(s) } : {};
   const where = [
     e.pla ? `${e.table}.id in (select ${e.plaCol} from ${e.pla} where pla_id = :pla)` : '0=0',
     searchFilter(e.search, url.searchParams.get('q'), binds),
   ];
   const org = Number(url.searchParams.get('org'));
-  if (org && orgCol(e)) {
+  if (org && (orgCol(e) || e.orgFilterCol)) {
     binds.org = org;
-    where.push(`${e.table}.${orgCol(e)} in (select id from org_units where struct_code like (select struct_code from org_units where id = :org)||'%')`);
+    where.push(`${e.table}.${orgCol(e) || e.orgFilterCol} in (select id from org_units where struct_code like (select struct_code from org_units where id = :org)||'%')`);
   }
   const fv = url.searchParams.get('filter');
   if (e.filter && fv) { binds.fv = fv; where.push(`${e.table}.${e.filter.name.toLowerCase()} = :fv`); }
@@ -329,7 +386,7 @@ async function list(s, e, url) {
   // sortowanie po kliknięciu w nagłówek kolumny (tylko znane kolumny)
   const sort = url.searchParams.get('sort');
   const dir = url.searchParams.get('dir') === 'desc' ? 'desc' : 'asc';
-  const sortable = new Set([...e.columns, ...e.fields.map(f => f.name)]);
+  const sortable = new Set([...e.columns, ...e.fields.map(f => f.name), ...(e.form ? attributes.ALL : [])]);
   const sortExpr = c => (c === 'ORG_NAME' ? 'org_units.name' : c === 'ORG_CODE' ? 'org_units.struct_code'
     : ((e.extra || {})[c] || {}).expr || `${e.table}.${c.toLowerCase()}`);
   const order = sort && sortable.has(sort) ? `${sortExpr(sort)} ${dir} nulls last` : e.order.default;
@@ -341,7 +398,8 @@ async function list(s, e, url) {
        where ${joinClause(e)} and ${where.join(' and ')}
        order by ${order})
      where rownum <= 2000`, binds);
-  return rows.map(r => rowOut(e, r));
+  const ro = e.adminWrite && !(await plannerFlags(s)).admin;
+  return rows.map(r => { const o = rowOut(e, r); if (ro) o.readOnly = true; return o; });
 }
 
 async function getRecord(s, e, id, conn) {
@@ -387,8 +445,20 @@ function checkRequired(e, binds, full) {
   }
 }
 
+// okno wymagające uprawnienia planisty (np. jednostki organizacyjne: EDIT_ORG_UNITS)
+async function checkOpen(s, e) {
+  if (!e.requires) return;
+  const flags = await plannerFlags(s);
+  if (!flags[e.requires]) throw httpError(403, e.requiresMessage || 'Brak uprawnień.');
+}
+async function checkAdminWrite(s, e) {
+  if (!e.adminWrite) return;
+  if (!(await plannerFlags(s)).admin) throw httpError(403, 'Ta funkcja może być uruchamiana tylko przez użytkownika o uprawnieniach administratora');
+}
+
 // wspólne reguły zapisu: pola tylko dla administratora, kolejność dat okresu
 async function checkWrite(s, e, binds, cur) {
+  await checkAdminWrite(s, e);
   const flags = await plannerFlags(s);
   for (const f of e.fields) {
     if (f.adminOnly && !flags.admin && f.name in binds && binds[f.name] !== (cur ? cur.values[f.name] : f.default)) {
@@ -396,29 +466,55 @@ async function checkWrite(s, e, binds, cur) {
     }
   }
   const val = c => (c in binds ? binds[c] : cur && cur.values[c]);
-  if (fieldOf(e, 'DATE_FROM').type === 'date' && val('DATE_FROM') && val('DATE_TO') && val('DATE_FROM') > val('DATE_TO')) {
-    throw httpError(400, '„Data od” nie może być późniejsza niż „Data do”.');
+  if (fieldOf(e, 'DATE_FROM').type === 'date' && val('DATE_FROM') && val('DATE_TO') && val('DATE_FROM') >= val('DATE_TO')) {
+    throw httpError(400, 'Data rozpoczęcia musi być mniejsza od daty zakończenia');
   }
   if (e.validate) {
-    const errors = e.validate(val);
+    const errors = e.validate(val, cur);
     if (errors.length) throw httpError(400, errors.join('\n'));
   }
+}
+
+// kod struktury jednostki: kod struktury nadrzędnej + '.' + kod (TFBrowseORG_UNITS.QueryBeforePost)
+async function structCode(conn, parentId, code) {
+  const p = parentId ? (await conn.execute('select struct_code from org_units where id = :id', { id: Number(parentId) })).rows[0] : null;
+  return [p && p.STRUCT_CODE, code].filter(Boolean).join('.').slice(0, 500);
+}
+// przeliczenie kodów struktury wszystkich jednostek (CheckDB w FBrowseORG_UNITS) - np. po zmianie kodu jednostki nadrzędnej
+async function recomputeStructCodes(conn) {
+  await conn.execute(`
+    begin
+      for rec in (select id, struct_code_c from (
+                    select id, struct_code,
+                           substr(replace(sys_connect_by_path(replace(code, '.', chr(1)), '.'), chr(1), '.'), 2, 500) struct_code_c
+                      from org_units start with parent_id is null connect by prior id = parent_id)
+                   where struct_code_c <> struct_code) loop
+        update org_units set struct_code = rec.struct_code_c where id = rec.id;
+      end loop;
+    end;`);
 }
 
 async function insert(s, e, values) {
   const flags = await plannerFlags(s);
   if (flags.integrated) throw httpError(403, 'Dodawanie jest wyłączone, ponieważ dane są zasilane z innego systemu (integracja).');
+  // "Automatycznie" (BABBREVIATIONClick): skrót = Id nowego rekordu
+  const autoId = e.fields.filter(f => f.autoId && values && values[f.name] === '#ID').map(f => f.name);
+  for (const c of autoId) values[c] = 'X';
   const binds = await valuesToBinds(s, e, values);
   if (fieldOf(e, 'COLOUR').type === 'colour' && (binds.COLOUR === null || binds.COLOUR === undefined)) binds.COLOUR = randomColour();
   for (const f of e.fields) if (f.default !== undefined && (binds[f.name] === null || binds[f.name] === undefined)) binds[f.name] = f.default;
   checkRequired(e, binds, true);
   await checkWrite(s, e, binds, null);
+  if (e.form) Object.assign(binds, await attributes.toBinds(s, e, values, await attributes.contextOf(s, e, binds.RESCAT_ID), true));
   const cols = Object.keys(binds);
   return db.transaction(s.pool, async conn => {
-    const id = (await conn.execute('select main_seq.nextval id from dual')).rows[0].ID;
+    const id = (await conn.execute(`select ${e.seq || 'main_seq'}.nextval id from dual`)).rows[0].ID;
+    for (const c of autoId) binds[c] = String(id);
+    if (e.table === 'org_units') { binds.STRUCT_CODE = await structCode(conn, binds.PARENT_ID, binds.CODE); cols.push('STRUCT_CODE'); }
     await conn.execute(
       `insert into ${e.table} (id, ${cols.join(', ')}, creation_date, created_by, last_update_date, last_updated_by)
        values (:id, ${cols.map(c => bindExpr(e, c)).join(', ')}, sysdate, user, sysdate, user)`, { id, ...binds });
+    if (e.table === 'org_units') await recomputeStructCodes(conn);
     // dostęp do nowego rekordu: planista i jego role (jak FSharing.init('I', ...) w Delphi)
     const owners = e.pla ? [s.plannerId, ...s.roles.map(r => r.id)] : [];
     for (const p of owners) {
@@ -433,12 +529,21 @@ async function insert(s, e, values) {
 async function update(s, e, id, values) {
   const cur = await getRecord(s, e, id);
   if (cur.readOnly) throw httpError(403, 'Masz dostęp do tego rekordu tylko do odczytu.');
+  if (values) for (const f of e.fields) if (f.autoId && values[f.name] === '#ID') values[f.name] = String(id);
   const binds = await valuesToBinds(s, e, values);
   checkRequired(e, binds, false);
   await checkWrite(s, e, binds, cur);
+  if (e.form) {
+    const rescat = 'RESCAT_ID' in binds ? binds.RESCAT_ID : cur.values.RESCAT_ID;
+    Object.assign(binds, await attributes.toBinds(s, e, values, await attributes.contextOf(s, e, rescat), true));
+  }
   const cols = Object.keys(binds);
   if (!cols.length) return cur;
   return db.transaction(s.pool, async conn => {
+    if (e.table === 'org_units') {
+      binds.STRUCT_CODE = await structCode(conn, 'PARENT_ID' in binds ? binds.PARENT_ID : cur.values.PARENT_ID, 'CODE' in binds ? binds.CODE : cur.values.CODE);
+      cols.push('STRUCT_CODE');
+    }
     await conn.execute(
       `update ${e.table} set ${cols.map(c => `${c} = ${bindExpr(e, c)}`).join(', ')}, last_update_date = sysdate, last_updated_by = user where id = :id`,
       { id, ...binds });
@@ -446,11 +551,16 @@ async function update(s, e, id, values) {
     if (e.table === 'periods' && 'PARENT_PER_ID' in binds && binds.PARENT_PER_ID && binds.PARENT_PER_ID !== cur.values.PARENT_PER_ID) {
       await conn.execute(`insert into waiting_tasks (id, code, per_id) values (main_seq.nextval, 'CLONE_HOLIDAYS_TO_CHILDS', :p)`, { p: binds.PARENT_PER_ID });
     }
+    // okres z tygodniami ("Utwórz tygodnie"): tygodnie zawsze za okresem (TFBrowsePERIODS.AfterPost)
+    if (e.weeks) await records.afterPeriodSave(conn, s, id);
+    if (e.table === 'org_units') await recomputeStructCodes(conn);
     return getRecord(s, e, id, conn);
   });
 }
 
 async function remove(s, e, id) {
+  await checkAdminWrite(s, e);
+  if (e.protectNegative && id < 0) throw httpError(403, 'Nie można usunąć tej kategorii zasobów. Jest to systemowa kategoria zasobów, która nie może zostać skasowana');
   const flags = await plannerFlags(s);
   if (flags.integrated) throw httpError(403, 'Usuwanie jest wyłączone, ponieważ dane są zasilane z innego systemu (integracja).');
   const cur = await getRecord(s, e, id);
@@ -634,24 +744,63 @@ async function generateGrid(s, body) {
   return { count: rows.length };
 }
 
+// --- usuwanie zaznaczonych rekordów (Grid.SelectedRows w TFBrowseParent.deleteClick: każdy rekord osobno) ----
+async function removeMany(s, e, body) {
+  const ids = records.idsOf(body.ids).slice(0, 2000);
+  if (!ids.length) throw httpError(400, 'Zaznacz rekordy na liście.');
+  const errors = [];
+  let deleted = 0;
+  for (const id of ids) {
+    try { await remove(s, e, id); deleted++; } catch (err) {
+      errors.push({ id, error: err.status ? err.message : err.errorNum ? db.writeErrorMessage(err) : err.message });
+    }
+  }
+  return { deleted, errors };
+}
+
+// "Utwórz tygodnie" (TFBrowsePERIODS.BUpdChild3Click -> FMain.createWeeks)
+async function createWeeks(s, e, id) {
+  const cur = await getRecord(s, e, id);
+  if (cur.readOnly) throw httpError(403, 'Masz dostęp do tego rekordu tylko do odczytu.');
+  const parent = (await db.query(s.pool, 'select sub_period_parent p from periods where id = :id', { id }))[0];
+  if (parent && parent.P) throw httpError(400, 'To jest tydzień okresu - tygodnie tworzy się dla okresu.');
+  const count = await db.transaction(s.pool, conn => records.createWeeks(conn, s, id));
+  return { count };
+}
+
 // --- opis okna dla przeglądarki ------------------------------------------------------------
 
 async function meta(s, e, type) {
+  await checkOpen(s, e);
   const flags = await plannerFlags(s);
+  const attrDefs = e.form ? attributes.forClient((await attributes.definitions(s, e)).filter(d => !e.fields.some(f => f.name === d.name)), flags.editFlex) : [];
   const lengths = await columnLengths(s, e.table);
   const hierarchyOn = e.noHierarchy ? false : e.hierarchyParam ? (await systemParam(s, e.hierarchyParam, e.hierarchyDefault || '-')) === '+' : true;
   const fieldLabel = c => (e.fields.find(f => f.name === c) || {}).label || ((e.extra || {})[c] || {}).label || COMMON_LABELS[c] || c;
   return {
     type, title: e.title, one: e.one,
-    canInsert: !flags.integrated, canDelete: !flags.integrated,
+    canInsert: !flags.integrated && (!e.adminWrite || flags.admin), canDelete: !flags.integrated && (!e.adminWrite || flags.admin),
     hierarchy: hierarchyOn ? HIERARCHY_KINDS.map(([code, name]) => ({ code, name })) : null,
     exclusions: !!e.exclusions,
     filter: e.filter ? { name: e.filter.name, label: e.filter.label, lookup: e.filter.lookup } : null,
     toggle: e.toggle ? { label: e.toggle.label } : null,
-    hasOrg: !!orgCol(e), admin: flags.admin,
+    hasOrg: !!(orgCol(e) || e.orgFilterCol), admin: flags.admin,
+    children: e.children ? e.children.map(([t, label, how]) => ({ type: t, label, how: how || 'org' })) : null,
     presets: e.table === 'grids' ? Object.entries(GRID_PRESETS).map(([code, p]) => ({ code, label: p.label })) : null,
     fields: e.fields.map(f => ({ ...f, type: f.type || 'text', max: lengths[f.name] || null })),
     columns: e.columns.map(c => ({ name: c, label: fieldLabel(c), type: (e.fields.find(f => f.name === c) || {}).type || 'text' })),
+    // atrybuty (FLEX_COL_USAGE) i ich projektowanie (uprawnienie "Moduł atrybuty" = EDIT_FLEX)
+    attributes: e.form ? attrDefs : null,
+    attrContextByCategory: e.table === 'rooms',
+    canDesignAttributes: !!e.form && flags.editFlex,
+    checkPresets: e.form && flags.editFlex ? attributes.CHECK_PRESETS.map((p, i) => ({ id: i, type: p.type, label: p.label })) : null,
+    // przyciski formularza (BUpdChild w Delphi) i funkcje listy
+    sharing: !!e.pla, canEditPermissions: flags.editPermissions, editSharing: flags.editSharing,
+    classesField: e.classesField || null,
+    massNotifications: e.fields.some(f => f.name === 'DIFF_NOTIFICATIONS'),
+    massImport: !!records.IMPORT[type] && !flags.integrated,
+    importHeader: records.IMPORT[type] ? records.IMPORT[type].header : null,
+    weeks: !!e.weeks, topics: !!e.topics,
   };
 }
 
@@ -661,6 +810,7 @@ async function lookup(s, name, url) {
   if (l.values) return l.values;
   const binds = {};
   const q = searchFilter(l.search, url.searchParams.get('q'), binds);
+  if (l.me) binds.me = s.plannerId;
   const rows = await db.query(s.pool, `select * from (${l.list.replace('%Q', q)}) where rownum <= 200`, binds);
   return rows.map(r => ({ code: r.CODE, name: r.NAME }));
 }
@@ -668,14 +818,41 @@ async function lookup(s, name, url) {
 // --- routing /api/browse/... ---------------------------------------------------------------
 
 async function handle(req, res, s, url, readJson, send) {
-  const m = url.pathname.match(/^\/api\/(?:browse\/(L|G|S|SUB|FOR|PER|GRID)(?:\/(meta|generate|\d+)(?:\/(hierarchy|exclusions)(?:\/(\d+))?)?)?|lookup\/([A-Z_]+))$/);
+  const m = url.pathname.match(/^\/api\/(?:browse\/(L|G|S|SUB|FOR|PER|GRID|ORG|RESCAT)(?:\/(meta|generate|delete|notifications|import|attributes|-?\d+)(?:\/(hierarchy|exclusions|sharing|weeks|topics|defaults|ATTRIB[SND]_\d\d)(?:\/(\d+))?)?)?|lookup\/([A-Z_]+))$/);
   if (!m) return false;
   const [, type, idOrMeta, sub, strId, lookupName] = m;
   try {
     if (lookupName) return send(res, 200, await lookup(s, lookupName, url)), true;
     const e = ENTITIES[type];
-    const id = idOrMeta && /^\d+$/.test(idOrMeta) ? Number(idOrMeta) : null;
+    const id = idOrMeta && /^-?\d+$/.test(idOrMeta) && idOrMeta !== '0' ? Number(idOrMeta) : null;
     const M = req.method;
+    // --- atrybuty: wartości domyślne kontekstu, projektowanie (dodaj / zmień / usuń)
+    if (idOrMeta === 'attributes') {
+      if (sub === 'defaults' && M === 'GET') return send(res, 200, await attributes.defaults(s, e, url.searchParams.get('context') || 'DEFAULT')), true;
+      if (!sub && M === 'POST') return send(res, 200, await attributes.add(s, e, await readJson(req))), true;
+      if (sub && sub.startsWith('ATTRIB') && M === 'PUT') { await attributes.update(s, e, sub, await readJson(req)); return send(res, 200, { ok: true }), true; }
+      if (sub && sub.startsWith('ATTRIB') && M === 'DELETE') { await attributes.remove(s, e, sub, url.searchParams.get('context')); return send(res, 200, { ok: true }), true; }
+      return send(res, 405, { error: 'Niedozwolona operacja.' }), true;
+    }
+    // --- zestaw rekordów: usuń zaznaczone, "Edytuj zestaw", "Pobierz z Excel"
+    if (idOrMeta === 'delete' && M === 'POST') return send(res, 200, await removeMany(s, e, await readJson(req))), true;
+    if (idOrMeta === 'notifications' && M === 'POST') return send(res, 200, await records.setNotifications(s, e, await readJson(req))), true;
+    if (idOrMeta === 'import' && M === 'POST') return send(res, 200, await records.importRows(s, type, await readJson(req))), true;
+    // --- rekord: "Dostęp", "Utwórz tygodnie", "Tematy zajęć"
+    if (id && sub === 'sharing') {
+      await getRecord(s, e, id);
+      if (M === 'GET') return send(res, 200, await records.sharing(s, e, id)), true;
+      if (M === 'PUT') return send(res, 200, await records.setSharing(s, e, id, await readJson(req))), true;
+    }
+    if (id && sub === 'weeks' && e.weeks && M === 'POST') return send(res, 200, await createWeeks(s, e, id)), true;
+    if (id && sub === 'topics' && e.topics) {
+      const cur = await getRecord(s, e, id);
+      if (M === 'GET') return send(res, 200, await records.topics(s, id, url.searchParams.get('form'))), true;
+      if (M === 'PUT') {
+        if (cur.readOnly) throw httpError(403, 'Masz dostęp do tego rekordu tylko do odczytu.');
+        return send(res, 200, await records.saveTopics(s, id, await readJson(req))), true;
+      }
+    }
     if (idOrMeta === 'meta' && M === 'GET') send(res, 200, await meta(s, e, type));
     else if (idOrMeta === 'generate' && type === 'GRID' && M === 'POST') send(res, 200, await generateGrid(s, await readJson(req)));
     else if (!idOrMeta && M === 'GET') send(res, 200, await list(s, e, url));

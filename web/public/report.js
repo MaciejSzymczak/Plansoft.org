@@ -47,14 +47,23 @@ export class ReportWindow {
     this.opts = { showAll: false, emergency: false, showSql: false };
   }
 
-  async open() {
+  // preset - przycisk "Zajęcia" w oknie słownika (CLASSESShowModalAsBrowser): { field: 'L'|'G'|'S'|'SUB'|'FOR', item: {id, name} } -
+  // zajęcia tego obiektu (pozostałe filtry obiektów wyczyszczone), raport od razu odświeżony
+  async open(preset) {
     const ctx = this.getContext();
     this.ctx = ctx;
     if (!this.periods) { try { this.periods = await this.api('periods?q='); } catch { this.periods = []; } }
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(PREF_KEY(ctx.user))) || {}; } catch { /* brak pamięci przeglądarki */ }
-    this.build({ ...DEFAULTS, ...saved, period: saved.period || (ctx.period && ctx.period.id) });
+    const v = { ...DEFAULTS, ...saved, period: saved.period || (ctx.period && ctx.period.id) };
+    if (preset) {
+      for (const t of ['L', 'G', 'S', 'SUB']) v['f' + t] = preset.field === t ? [preset.item] : [];
+      v.formPhrase = preset.field === 'FOR' ? preset.item.name : '';
+      v.phrase = ''; v.selectedDates = false;
+    }
+    this.build(v);
     this.dialog.showModal();
+    if (preset) this.refresh();
   }
 
   label(key, text) {

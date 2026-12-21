@@ -1242,6 +1242,7 @@ Procedure TFWWWGenerator.CalendarToHTML(
      var Count,t : Integer;
      begin
        Count := WordCount(Class_.CALC_LEC_IDS, [';']);
+       If Count > maxInClass Then Count := maxInClass;
        For t := 1 To Count Do CommonAttr[t-1] := dmodule.LecturerGetColour(ExtractWord(t,Class_.CALC_LEC_IDS, [';']));
        Common(Count, CommonAttr);
      end;
@@ -1251,6 +1252,7 @@ Procedure TFWWWGenerator.CalendarToHTML(
      var Count,t : Integer;
      begin
        Count := WordCount(Class_.CALC_GRO_IDS, [';']);
+       If Count > maxInClass Then Count := maxInClass;
        For t := 1 To Count Do CommonAttr[t-1] := dmodule.GroupGetColour(ExtractWord(t,Class_.CALC_GRO_IDS, [';']));
        Common(Count, CommonAttr);
      end;
@@ -1263,6 +1265,7 @@ Procedure TFWWWGenerator.CalendarToHTML(
        if ColoringIndex = 'ALL_RES' then resourceIdList := Class_.CALC_ROM_IDS
                                     else resourceIdList := ucommon.getResourcesByType(ColoringIndex, Class_.CALC_RESCAT_IDS, Class_.CALC_ROM_IDS );
        Count := WordCount(resourceIdList, [';']);
+       If Count > maxInClass Then Count := maxInClass;
        For t := 1 To Count Do CommonAttr[t-1] := dmodule.RoomGetColour(ExtractWord(t,resourceIdList, [';']));
        Common(Count, CommonAttr);
      end;

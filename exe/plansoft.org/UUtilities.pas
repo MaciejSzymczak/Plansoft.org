@@ -1159,20 +1159,9 @@ Var PLecturers : TPointers; PGroups: TPointers; PRooms: TPointers;
    DBGetGroups(Class_.ID, Groups);
    DBGetRooms(Class_.ID, Rooms);}
 
-   For L := 1 To maxInClass Do Begin
-     PLecturers[L] :=0;
-     PGroups[L]    :=0;
-     PRooms[L]     :=0;
-   End;
-
-   Len := WordCount(Class_.CALC_LEC_IDS, [';']);
-   For L := 1 To Len Do PLecturers[L] := StrToInt(ExtractWord(L,Class_.CALC_LEC_IDS, [';']));
-
-   Len := WordCount(Class_.CALC_GRO_IDS, [';']);
-   For L := 1 To Len Do PGroups[L] := StrToInt(ExtractWord(L,Class_.CALC_GRO_IDS, [';']));
-
-   Len := WordCount(Class_.CALC_ROM_IDS, [';']);
-   For L := 1 To Len Do PRooms[L] := StrToInt(ExtractWord(L,Class_.CALC_ROM_IDS, [';']));
+   IdsToPointers(Class_.CALC_LEC_IDS, PLecturers);
+   IdsToPointers(Class_.CALC_GRO_IDS, PGroups);
+   IdsToPointers(Class_.CALC_ROM_IDS, PRooms);
 
    {For L := 1 To Lecturers.Count Do PLecturers[L] := Lecturers.CommonAttrs[L-1].ID;
    For L := 1 To Groups.Count    Do PGroups[L]    := Groups.CommonAttrs[L-1].ID;
