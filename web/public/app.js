@@ -391,6 +391,9 @@ function loadBusy() {
           q.set('sub', (state.defaults.SUB.items[0] || {}).id || ''); q.set('form', (state.defaults.FOR.items[0] || {}).id || '');
         }
         if (sp) { if (sp.lecId) q.set('splL', sp.lecId); q.set('splG', sp.groId); }
+        // osobne arkusze / kolumny obiektów bieżącego typu: zajętość każdego arkusza osobno (paintBusy, data-obj)
+        const blocks = $('#gridWrap').blockIds || [''];
+        if (blocks.length > 1 && blocks[0] !== '' && 'LGS'.includes(state.active) && q.get(state.active)) q.set('per', state.active);
         if ([...q.keys()].some(k => ['L', 'G', 'S', 'avL', 'avG', 'avS', 'splL', 'splG'].includes(k))) busyRows = await api('busy?' + q);
       }
       if (state.fav !== 'off') {

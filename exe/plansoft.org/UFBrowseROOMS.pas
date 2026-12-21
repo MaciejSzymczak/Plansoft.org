@@ -66,7 +66,6 @@ type
     GExclusions: TRxDBGrid;
     QExclusions: TADOQuery;
     DSExclusions: TDataSource;
-    ttEnabled: TCheckBox;
     GroupGeolocation: TGroupBox;
     google_location: TDBEdit;
     google_locationHelp: TBitBtn;
@@ -113,7 +112,6 @@ type
     procedure RightPageMouseDown(Sender: TObject; Button: TMouseButton;
       Shift: TShiftState; X, Y: Integer);
     procedure BUpdChild1Click(Sender: TObject);
-    procedure ttEnabledClick(Sender: TObject);
     procedure FormShow(Sender: TObject);
     procedure BUpdChild2Click(Sender: TObject);
     procedure google_locationChange(Sender: TObject);
@@ -236,8 +234,6 @@ Begin
  DM.macros.setMacro(query, 'CONPERMISSIONS', getWhereClause(tableName));
  DM.macros.setMacro(query, 'AVAILABLE', available);
 
- if ttEnabled.Checked then DM.macros.setMacro( Query, 'TTENABLED', '(ROOMS.ID IN (SELECT  ID FROM TT_IDS WHERE TT_FOUND IS NOT NULL) OR (SELECT COUNT(1) FROM TT_IDS)=0)')
-                      else DM.macros.setMacro( Query, 'TTENABLED', '0=0');
 
  If CON_RESCAT_ID.Text = '' Then DM.macros.setMacro(query, 'CON_RESCAT_ID', '0=0')
                             Else DM.macros.setMacro(query, 'CON_RESCAT_ID', 'RESCAT_ID ='+CON_RESCAT_ID.Text);
@@ -523,11 +519,6 @@ end;
 procedure TFBrowseROOMS.BUpdChild1Click(Sender: TObject);
 begin
   AutoCreate.CLASSESShowModalAsBrowser('','', Query['Id'], '','','','',false, true);
-end;
-
-procedure TFBrowseROOMS.ttEnabledClick(Sender: TObject);
-begin
-  BRefreshClick(nil);
 end;
 
 procedure TFBrowseROOMS.FormShow(Sender: TObject);

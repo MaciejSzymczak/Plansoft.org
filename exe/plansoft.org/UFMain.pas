@@ -177,6 +177,13 @@ Type
                      FirstDay : Integer;
                      Valid    : Boolean;
                      maxHours : integer;
+                     // 2026-12: week + objects in columns ("poka¿ wolne terminy" of the objects of the tab): every column
+                     // shows the busy terms of its own object (and of the objects excluded with it) - not of the other columns
+                     perObj      : boolean;
+                     perObjCol   : string;       // calc_lec_ids / calc_gro_ids / calc_rom_ids
+                     perObjOther : string;       // SQL: count of the reasons common for all columns (cntL+cntR...)
+                     objSets     : TStringList;  // object id = ';id;excluded ids;'
+                     loadedMode  : string;       // tab and layout of the grid of the loaded data (see modeKey)
                      // Data[0] - 1 dzieñ okresu, Data[1]- drugi itd.
                      global : Array Of
                              Array Of
@@ -185,6 +192,9 @@ Type
                                 busyCnt : integer;
                                 claIds  : string;
                                 bgroups : string;
+                                // 2026-12: perObj - classes of the cell, one per line: <ids of the objects of the tab>#1<C = busy
+                                // for all columns (lecturer / room)>#1<groups>#1<text as in claIds>; IsBusy selects per column
+                                lines   : string;
                                End;
                      ratio : Array Of
                              Array Of
@@ -195,9 +205,10 @@ Type
                                End;
                      public
                       Procedure _LoadPeriod(PER_ID : Integer);
+                      function modeKey : string;
                       Procedure Init(aFirstDay, aCount, aMaxHours : Integer);
                       Procedure ClearCache;
-                      procedure IsBusy(TS : TTimeStamp; Zajecia: Integer; var out_isbusy : boolean; var out_busycnt : integer; var out_ratio : integer; var out_claIds : string; var out_bgroups : string);
+                      procedure IsBusy(TS : TTimeStamp; Zajecia: Integer; var out_isbusy : boolean; var out_busycnt : integer; var out_ratio : integer; var out_claIds : string; var out_bgroups : string; const objId : integer = -1);
                       procedure SetRatio(TS: TTimeStamp; Zajecia: Integer; pratio : integer; pres_id : integer);
                       procedure GetHints(TS : TTimeStamp; Zajecia : Integer; objId : integer; var out_ratio : integer; var out_text : string);
                       //Procedure ResetByCLA_ID(CLA_ID : Integer);
@@ -1306,19 +1317,68 @@ Begin
  Valid := False;
 End;
 
-procedure tBusyClassesCache.IsBusy(TS : TTimeStamp; Zajecia: Integer; var out_isbusy : boolean; var out_busyCnt : integer; var out_ratio : integer; var out_claIds : string; var out_bgroups : string);
+// 2026-12: the tab and the layout of the grid - in the week with objects in columns the data are kept per column
+function tBusyClassesCache.modeKey : string;
+begin
+  result := IntToStr(FMain.TabViewType.TabIndex) + ':' + IntToStr(convertGrid.convertMode);
+end;
+
+// objId - the object of the column (week + objects in columns), -1 = the whole grid
+procedure tBusyClassesCache.IsBusy(TS : TTimeStamp; Zajecia: Integer; var out_isbusy : boolean; var out_busyCnt : integer; var out_ratio : integer; var out_claIds : string; var out_bgroups : string; const objId : integer = -1);
 Var t1 : Integer;
+    lns, line, ids, objSet, id : string;
+    p, q, k : integer;
+    match : boolean;
 Begin
- If Not Valid then
+ If (Not Valid) or (loadedMode <> modeKey) then
    _LoadPeriod( StrToInt(NVL(FMain.conPeriod.text,'-1')));
 
 try
  t1 := TS.Date - FirstDay;
- out_isbusy  := global[t1][Zajecia].isBusy;
- out_busyCnt := global[t1][Zajecia].busyCnt;
  out_ratio   := ratio[t1][Zajecia].ratio;
- out_claIds  := global[t1][Zajecia].claids;
- out_bgroups := global[t1][Zajecia].bgroups;
+ if not perObj then begin
+   out_isbusy  := global[t1][Zajecia].isBusy;
+   out_busyCnt := global[t1][Zajecia].busyCnt;
+   out_claIds  := global[t1][Zajecia].claids;
+   out_bgroups := global[t1][Zajecia].bgroups;
+   exit;
+ end;
+ // perObj: the classes of this column - the object itself, the objects excluded with it, or busy for all columns
+ out_isbusy := false; out_busyCnt := 0; out_claIds := ''; out_bgroups := '';
+ lns := global[t1][Zajecia].lines;
+ if lns = '' then exit;
+ objSet := '';
+ if objId <> -1 then begin
+   k := objSets.IndexOfName(IntToStr(objId));
+   if k >= 0 then objSet := objSets.ValueFromIndex[k] else objSet := ';' + IntToStr(objId) + ';';
+ end;
+ while lns <> '' do begin
+   p := Pos(#13#10, lns);
+   if p = 0 then begin line := lns; lns := ''; end
+            else begin line := Copy(lns, 1, p - 1); Delete(lns, 1, p + 1); end;
+   // <ids>#1<flag>#1<groups>#1<text>
+   p := Pos(#1, line); if p = 0 then continue;
+   ids := Copy(line, 1, p - 1); Delete(line, 1, p);
+   p := Pos(#1, line); if p = 0 then continue;
+   match := (objId = -1) or (Copy(line, 1, p - 1) = 'C');
+   Delete(line, 1, p);
+   if not match then begin
+     ids := ids + ';';
+     q := Pos(';', ids);
+     while (q > 0) and (not match) do begin
+       id := Trim(Copy(ids, 1, q - 1));
+       Delete(ids, 1, q);
+       if (id <> '') and (Pos(';' + id + ';', objSet) > 0) then match := true;
+       q := Pos(';', ids);
+     end;
+   end;
+   if not match then continue;
+   p := Pos(#1, line); if p = 0 then continue;
+   inc(out_busyCnt);
+   out_bgroups := merge(out_bgroups, Copy(line, 1, p - 1), ', ');
+   out_claIds  := merge(out_claIds, Copy(line, p + 1, MaxInt), cr);
+ end;
+ out_isbusy := out_busyCnt > 0;
 except end;
 End;
 
@@ -1354,6 +1414,10 @@ Var t : Integer;
     aggregated : boolean;
     aggSQL     : string;
     fTxt, fBgroups : TField;
+    // 2026-12: busy per column (perObj)
+    objList, lineTxt : string;
+    otherCnt : integer;
+    anyL, anyG, anyR, anyR2 : boolean;
 
   // zapytanie SQLstmt zgrupowane po komórce (dzieñ, godzina): teksty jak w pêtli poni¿ej (claIds), sklejone CR
   // w tej samej kolejnoœci, w jakiej dotychczasowe zapytanie zwraca wiersze (rownum rn) - od pierwszego opisu zale¿y
@@ -1367,7 +1431,10 @@ Var t : Integer;
     qGs := StringReplace(nameGs, '''', '''''', [rfReplaceAll]);
     result :=
       'with b as (select q.*, rownum rn from ('+cr+SQLstmt+cr+') q),'+cr+
-      'r as (select b.*, ''[''||case when cntL>0 then ''W'' end||case when cntG>0 then ''G'' end||case when cntR>0 then ''S'' end||case when cntR2>0 then ''Z'' end||case when cntP>0 then ''P'' end||''] ''||case when cntP>0 then ''Plan: '' end||'+
+      'r as (select b.*, '+
+           // 2026-12 perObj: <ids>#1<C>#1<groups>#1 before the text (see global.lines)
+           iif(perObj, perObjCol+'||chr(1)||case when '+perObjOther+'>0 then ''C'' end||chr(1)||calc_groups||chr(1)||', '')+
+           '''[''||case when cntL>0 then ''W'' end||case when cntG>0 then ''G'' end||case when cntR>0 then ''S'' end||case when cntR2>0 then ''Z'' end||case when cntP>0 then ''P'' end||''] ''||case when cntP>0 then ''Plan: '' end||'+
            iif(weekSyncOn, 'to_char(day,''yyyy-mm-dd'')||'' ''||', '')+ // synchronizacja tygodni: w którym dniu
            'sub_name||'' ''||'' (''||for_name||'' ''||'')    ''||'''+qLs+':''||calc_lecturers||'' ''||''    ''||'''+qGs+':''||calc_groups||'' ''||''    Zasoby:''||calc_rooms txt'+cr+
       '        from b),'+cr+
@@ -1409,6 +1476,7 @@ begin
        ratio[L1][L2].hints   := '';
        global[L1][L2].claIds := '';
        global[L1][L2].bgroups := '';
+       global[L1][L2].lines := '';
       End;
    End;
   //0 wolny termin dla wszystkich     => dopelnienie:  zajety dla ktoregokolwiek = zajety w1 or zajety w2 or ...
@@ -1474,6 +1542,47 @@ begin
     end;
 
   End;
+
+  // 2026-12: week + objects in columns, "poka¿ wolne terminy" of the objects of the tab (2+ objects): every column
+  // shows only its own busy terms. The query below stays one for the whole period (the same cost) - every class gets
+  // the ids of the objects of the tab and a flag "busy for all columns" (lecturer / room of the other check boxes);
+  // IsBusy selects per column. Not with "Gdzie mogê przenieœæ" / Plan studiów (their busy terms are common).
+  perObj := false; perObjCol := ''; perObjOther := ''; objList := '';
+  if (convertGrid.convertMode = ConvWeekObjects) and (not FMain.seeAvailOn) and (not FMain.plan2Selected) then
+    case FMain.TabViewType.TabIndex of
+      0: if (LecCond <> '') and (lcnt > 1) then begin perObjCol := 'calc_lec_ids'; perObjOther := '(cntG+cntR+cntR2)'; objList := FMain.ConLecturer.Text; end;
+      1: if (GroCond <> '') and (gcnt > 1) then begin perObjCol := 'calc_gro_ids'; perObjOther := '(cntL+cntR+cntR2)'; objList := FMain.ConGroup.Text;    end;
+      2: if (RomCond <> '') and (rcnt > 1) then begin perObjCol := 'calc_rom_ids'; perObjOther := '(cntL+cntG+cntR2)'; objList := FMain.conResCat0.Text;  end;
+      3: if (ResCat1Cond <> '') and (r2cnt > 1) then begin perObjCol := 'calc_rom_ids'; perObjOther := '(cntL+cntG+cntR)'; objList := FMain.ConResCat1.Text; end;
+    end;
+  perObj := perObjCol <> '';
+  if objSets = nil then objSets := TStringList.Create;
+  objSets.Clear;
+  if perObj then begin
+    for t := 1 to WordCount(objList, [';']) do begin
+      rid := Trim(ExtractWord(t, objList, [';']));
+      if rid <> '' then objSets.Add(rid + '=;' + rid + ';');
+    end;
+    // the excluded objects of every column (as planner_utils.get_excluded_res_ids) - one query for all columns
+    try
+      openSQL('select res_id, res_id_excluded from exclusions'+
+              ' where trunc(sysdate) between nvl(date_from, trunc(sysdate)) and nvl(date_to, trunc(sysdate))'+
+              '   and res_id in ('+replace(objList, ';', ',')+')');
+      while not QWork.Eof do begin
+        t := objSets.IndexOfName(QWork.Fields[0].AsString);
+        if t >= 0 then objSets.ValueFromIndex[t] := objSets.ValueFromIndex[t] + QWork.Fields[1].AsString + ';';
+        QWork.Next;
+      end;
+      QWork.Close;
+    except
+      // no exclusions installed - only the objects themselves
+    end;
+  end;
+  // "wolny dla któregokolwiek / N z" makes no sense for one object of a column - not for the objects of the tab
+  anyL  := (FMain.ShowAllAnyL.ItemIndex > 0)       and not (perObj and (FMain.TabViewType.TabIndex = 0));
+  anyG  := (FMain.ShowAllAnyG.ItemIndex > 0)       and not (perObj and (FMain.TabViewType.TabIndex = 1));
+  anyR  := (FMain.ShowAllAnyResCat0.ItemIndex > 0) and not (perObj and (FMain.TabViewType.TabIndex = 2));
+  anyR2 := (FMain.ShowAllAnyResCat1.ItemIndex > 0) and not (perObj and (FMain.TabViewType.TabIndex = 3));
 
   // "Gdzie mogê przenieœæ zajêcia?" (bSeeAvailable wciœniêty): wyk³adowcy, grupy i zasoby wszystkich zaznaczonych
   // zajêæ (z wykluczeniami, jak przy "poka¿ wolne terminy"); same przenoszone zajêcia nie s¹ zajêtoœci¹
@@ -1554,6 +1663,7 @@ begin
 
   SQLstmt :=
    'select classes.id, calc_lecturers, calc_groups, calc_rooms, sub.name sub_name, form.name for_name, day, hour, count(1) cnt'+cr+
+   iif(perObj, ', classes.'+perObjCol, '')+cr+ // 2026-12: the objects of the class (perObj - busy per column)
    iif(Merge(LecCond,AvLecCond,' OR ')='',',0 cntL'    ,',(select count(1) from lec_cla where cla_id=classes.id and no_conflict_flag is null and '+busyClause+' and ('+Merge(LecCond,AvLecCond,' OR ')+')) cntL')+cr+
    iif(Merge(GroCond,AvGroCond,' OR ')='',',0 cntG'    ,',(select count(1) from gro_cla where cla_id=classes.id and no_conflict_flag is null and '+busyClause+' and ('+Merge(GroCond,AvGroCond,' OR ')+')) cntG')+cr+
    iif(Merge(RomCond,AvRomCond,' OR ')='',',0 cntR'    ,',(select count(1) from rom_cla where cla_id=classes.id and no_conflict_flag is null and '+busyClause+' and ('+Merge(RomCond,AvRomCond,' OR ')+'))  cntR')+cr+
@@ -1566,13 +1676,13 @@ begin
    '('+cr+
    'select -1 from dual'+cr+
    iif(LecCond='',''    ,'union select cla_id from lec_cla where no_conflict_flag is null and '+busyClause+' and ('+LecCond+')'+cr)+
-      iif((LecCond<>'') and (FMain.ShowAllAnyL.ItemIndex >0),'and (day, hour) in (select day, hour from lec_cla where no_conflict_flag is null and '+busyClause+' and ('+LecCond+') group by day, hour having count(1)'+ havingLec  +')'+cr,'')+
+      iif((LecCond<>'') and anyL,'and (day, hour) in (select day, hour from lec_cla where no_conflict_flag is null and '+busyClause+' and ('+LecCond+') group by day, hour having count(1)'+ havingLec  +')'+cr,'')+
    iif(GroCond='',''    ,'union select cla_id from gro_cla where no_conflict_flag is null and '+busyClause+' and ('+GroCond+')'+cr)+
-      iif((GroCond<>'') and (FMain.ShowAllAnyG.ItemIndex>0),'and (day, hour) in (select day, hour from gro_cla where no_conflict_flag is null and '+busyClause+' and ('+GroCond+') group by day, hour having count(1)'+ havingGro  +')'+cr,'')+
+      iif((GroCond<>'') and anyG,'and (day, hour) in (select day, hour from gro_cla where no_conflict_flag is null and '+busyClause+' and ('+GroCond+') group by day, hour having count(1)'+ havingGro  +')'+cr,'')+
    iif(RomCond='',''    ,'union select cla_id from rom_cla where no_conflict_flag is null and '+busyClause+' and ('+RomCond+')'+cr)+
-      iif((RomCond<>'') and (FMain.ShowAllAnyResCat0.ItemIndex>0),'and (day, hour) in (select day, hour from rom_cla where no_conflict_flag is null and '+busyClause+' and ('+RomCond+') group by day, hour having count(1)'+ havingRom  +')'+cr,'')+
+      iif((RomCond<>'') and anyR,'and (day, hour) in (select day, hour from rom_cla where no_conflict_flag is null and '+busyClause+' and ('+RomCond+') group by day, hour having count(1)'+ havingRom  +')'+cr,'')+
    iif(ResCat1Cond='','','union select cla_id from rom_cla where no_conflict_flag is null and '+busyClause+' and ('+ResCat1Cond+')'+cr)+
-      iif((ResCat1Cond<>'') and (FMain.ShowAllAnyResCat1.ItemIndex>0),'and (day, hour) in (select day, hour from rom_cla where no_conflict_flag is null and '+busyClause+' and ('+ResCat1Cond+') group by day, hour having count(1)'+ HavingRom2  +')'+cr,'')+
+      iif((ResCat1Cond<>'') and anyR2,'and (day, hour) in (select day, hour from rom_cla where no_conflict_flag is null and '+busyClause+' and ('+ResCat1Cond+') group by day, hour having count(1)'+ HavingRom2  +')'+cr,'')+
    // "Gdzie mogê przenieœæ zajêcia?": termin zajêty, gdy zajêty jest którykolwiek zasób zaznaczonych zajêæ
    iif(AvLecCond='','','union select cla_id from lec_cla where no_conflict_flag is null and '+busyClause+' and ('+AvLecCond+')'+cr)+
    iif(AvGroCond='','','union select cla_id from gro_cla where no_conflict_flag is null and '+busyClause+' and ('+AvGroCond+')'+cr)+
@@ -1591,7 +1701,7 @@ begin
    iif(NotRom='','','union select cla_id from rom_cla where no_conflict_flag is null and '+busyClause+' and '+NotRom+cr)+
    ')'+cr+
    comment2+cr
-   +' group by classes.id, calc_lecturers, calc_groups, calc_rooms, sub.name, form.name, day, hour';
+   +' group by classes.id, calc_lecturers, calc_groups, calc_rooms, sub.name, form.name, day, hour'+iif(perObj, ', classes.'+perObjCol, '');
 
    //copyToClipboard(SQLstmt);
    // 2026-11: kursor klienta - wszystkie wiersze (czêsto kilka tysiêcy) pobierane jednym transferem,
@@ -1666,10 +1776,13 @@ begin
        global[t][y].busyCnt := global[t][y].busyCnt + fCnt.AsInteger;
        if aggregated then begin
          // opisy sklejone w bazie (te same teksty co poni¿ej)
+         if perObj then global[t][y].lines := merge(global[t][y].lines, fTxt.AsString, cr) // 2026-12: per column (IsBusy)
+         else begin
          global[t][y].claIds  := merge(global[t][y].claIds,  fTxt.AsString,     cr);
          global[t][y].bgroups := merge(global[t][y].bgroups, fBgroups.AsString, ', ');
+         end;
        end else begin
-       global[t][y].claIds  := merge(global[t][y].claIds,
+       lineTxt :=
            '['+iif(fCntL.AsInteger>0,'W','')+
            iif(fCntG.AsInteger>0,'G','')+
            iif(fCntR.AsInteger>0,'S','')+
@@ -1681,9 +1794,21 @@ begin
            ' ('+fForName.AsString+' '+
            ')    '+nameLs+':'+fLecturers.AsString+' '+
            '    '+nameGs+':'+fGroups.AsString+' '+
-           '    Zasoby:'+fRooms.AsString,cr);
+           '    Zasoby:'+fRooms.AsString;
+       if perObj then begin // 2026-12: per column (IsBusy) - the same line as in the aggregated query
+         case FMain.TabViewType.TabIndex of
+           0: otherCnt := fCntG.AsInteger + fCntR.AsInteger + fCntR2.AsInteger;
+           1: otherCnt := fCntL.AsInteger + fCntR.AsInteger + fCntR2.AsInteger;
+           2: otherCnt := fCntL.AsInteger + fCntG.AsInteger + fCntR2.AsInteger;
+           else otherCnt := fCntL.AsInteger + fCntG.AsInteger + fCntR.AsInteger;
+         end;
+         global[t][y].lines := merge(global[t][y].lines,
+           QWork.FieldByName(perObjCol).AsString + #1 + iif(otherCnt > 0, 'C', '') + #1 + fGroups.AsString + #1 + lineTxt, cr);
+       end else begin
+       global[t][y].claIds  := merge(global[t][y].claIds, lineTxt, cr);
        global[t][y].bgroups  := merge(global[t][y].bgroups,
            fGroups.AsString,', ');
+       end;
        end;
      end;
 
@@ -1732,6 +1857,7 @@ begin
 
   End;
   Valid := True;
+  loadedMode := modeKey; // 2026-12
 end;
 
 procedure TBusyClassesCache.setRatio(TS: TTimeStamp; Zajecia: Integer; pratio : integer; pres_id : integer);
@@ -3004,6 +3130,7 @@ procedure TFMain.GridDrawCell(Sender: TObject; ACol, ARow: Integer;
 	// (groups and subject); a class is edited after choosing it from a list (double click / edit)
 	Procedure DrawExcludedMany(R : TRect; const list : TClassArray);
 	Var k, h, y : Integer;
+	    lineR : TRect;
 	Begin
 	 grid.Canvas.Brush.Color := $00E0E0E0;
 	 grid.Canvas.Brush.Style := bsSolid;
@@ -3013,7 +3140,13 @@ procedure TFMain.GridDrawCell(Sender: TObject; ACol, ARow: Integer;
 	 y := R.Top + 1;
 	 For k := 0 To High(list) Do Begin
 	   If y >= R.Bottom Then Break;
-	   grid.Canvas.TextRect(R, R.Left + 2, y, list[k].calc_groups + ' ' + list[k].sub_abbreviation);
+	   // a rectangle of this line only: TextRect with a solid brush fills the whole rectangle given - with R (the whole
+	   // cell) every line erased the previous ones and only the last class was visible
+	   lineR := R;
+	   lineR.Top := y;
+	   lineR.Bottom := y + h;
+	   If lineR.Bottom > R.Bottom Then lineR.Bottom := R.Bottom;
+	   grid.Canvas.TextRect(lineR, R.Left + 2, y, list[k].calc_groups + ' ' + list[k].sub_abbreviation);
 	   y := y + h;
 	 End;
 	 DrawExcludedMark(R);
@@ -3361,7 +3494,7 @@ procedure TFMain.GridDrawCell(Sender: TObject; ACol, ARow: Integer;
 	 Begin
      out_ratio := 0;
 	   if seeAvailOn or plan2Selected or ShowFreeTermsL.Checked or ShowFreeTermsG.Checked or ShowFreeTermsR.Checked or ShowFreeTermsResCat1.Checked or ( (FavSelected.Checked) or (FavAll.Checked) ) then begin
-     	   BusyClassesCache.IsBusy(TS, Zajecia, out_isbusy, out_busyCnt, out_ratio, out_claids, out_bgroups);
+     	   BusyClassesCache.IsBusy(TS, Zajecia, out_isbusy, out_busyCnt, out_ratio, out_claids, out_bgroups, AObjectId); // 2026-12: the object of the column
 
 		     if out_isbusy Then begin
             DrawBusy(Rect, out_busyCnt, GetColor(Copy(out_claids, 1, 3)), out_bgroups );
@@ -4352,7 +4485,7 @@ var drawDone : boolean;
      out_isbusy := false;
      hints      := hintsText;
 	   if seeAvailOn or plan2Selected or ShowFreeTermsL.Checked or ShowFreeTermsG.Checked or ShowFreeTermsR.Checked or ShowFreeTermsResCat1.Checked then
-	      BusyClassesCache.IsBusy(TS, Zajecia, out_isbusy, out_busyCnt, out_ratio, out_claids, out_bgroups);
+	      BusyClassesCache.IsBusy(TS, Zajecia, out_isbusy, out_busyCnt, out_ratio, out_claids, out_bgroups, AObjectId); // 2026-12: the object of the column
      if out_isbusy then DrawFreeText('Kolizje', out_claids + iif(hints <> '', cr + cr + 'Preferowane terminy:' + cr + hints, ''))
      else if hints <> '' then DrawFreeText('Preferowane terminy', hints);
  end;

@@ -502,7 +502,6 @@ begin
    CON_RESCAT_ID_VALUE.visible := isReal;
    CategoryLabel.visible := isReal;
    ClearCategory.visible := isReal;
-   ttEnabled.visible := isReal;
    btools.visible := isReal;
    LabelRESCAT_ID.visible := isReal;
    RESCAT_ID_VALUE.visible := isReal;

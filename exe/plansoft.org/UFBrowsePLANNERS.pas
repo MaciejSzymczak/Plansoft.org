@@ -17,7 +17,6 @@ type
     LabelCOLOUR: TLabel;
     Shape1: TShape;
     ColorDialog: TColorDialog;
-    ttEnabled: TCheckBox;
     DBCheckBox1: TDBCheckBox;
     BPlannerPermissions: TBitBtn;
     Label1: TLabel;
@@ -68,7 +67,6 @@ type
     procedure GridDrawColumnCell(Sender: TObject; const Rect: TRect;
       DataCol: Integer; Column: TColumn; State: TGridDrawState);
     procedure QueryBeforeEdit(DataSet: TDataSet);
-    procedure ttEnabledClick(Sender: TObject);
     procedure FormShow(Sender: TObject);
     procedure BUpdChild1Click(Sender: TObject);
     procedure BUpdChild2Click(Sender: TObject);
@@ -300,14 +298,7 @@ end;
 
 procedure TFBrowsePLANNERS.CustomConditions;
 begin
- if ttEnabled.Checked then DM.macros.setMacro( Query, 'TTENABLED', '(PLANNERS.ID IN (SELECT  ID FROM TT_IDS WHERE TT_FOUND IS NOT NULL) OR (SELECT COUNT(1) FROM TT_IDS)=0)')
-                      else DM.macros.setMacro( Query, 'TTENABLED', '0=0');
  DM.macros.setMacro(Query, 'TYPEFILTER', iif(TypeFilter='', '0=0', TypeFilter));
-end;
-
-procedure TFBrowsePLANNERS.ttEnabledClick(Sender: TObject);
-begin
-  BRefreshClick(nil);
 end;
 
 procedure TFBrowsePLANNERS.FormShow(Sender: TObject);

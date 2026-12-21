@@ -408,19 +408,6 @@ inherited FBrowseSUBJECTS: TFBrowseSUBJECTS
           Font.Style = []
           ParentFont = False
         end
-        object ttEnabledFlag: TCheckBox
-          Tag = 67108864
-          Left = 850
-          Top = 9
-          Width = 203
-          Height = 17
-          Anchors = [akRight, akBottom]
-          Caption = 'Tylko dozwolone kombinacje'
-          Checked = True
-          State = cbChecked
-          TabOrder = 0
-          OnClick = ttEnabledFlagClick
-        end
         object BMassImport: TBitBtn
           Left = 1060
           Top = 4
@@ -1741,7 +1728,6 @@ inherited FBrowseSUBJECTS: TFBrowseSUBJECTS
       '   AND %CONDITIONALS'
       '   AND %SEARCH '
       '   AND %CONPERMISSIONS'
-      '   AND %TTENABLED'
       '  AND %CON_ORGUNI_ID'
       '%SORTORDER')
     Top = 128

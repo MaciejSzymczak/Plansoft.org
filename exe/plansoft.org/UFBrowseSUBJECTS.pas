@@ -23,7 +23,6 @@ type
     DESC1: TDBEdit;
     Label3: TLabel;
     DESC2: TDBEdit;
-    ttEnabledFlag: TCheckBox;
     BMassImport: TBitBtn;
     LabelORGUNI_ID: TLabel;
     ORGUNI_ID: TDBEdit;
@@ -70,7 +69,6 @@ type
     procedure QueryBeforeEdit(DataSet: TDataSet);
     procedure GridDrawColumnCell(Sender: TObject; const Rect: TRect;
       DataCol: Integer; Column: TColumn; State: TGridDrawState);
-    procedure ttEnabledFlagClick(Sender: TObject);
     procedure FormShow(Sender: TObject);
     procedure BMassImportClick(Sender: TObject);
     procedure BUpdChild1Click(Sender: TObject);
@@ -182,18 +180,11 @@ Procedure TFBrowseSUBJECTS.CustomConditions;
 Begin
  DM.macros.setMacro(query, 'CONPERMISSIONS', getWhereClause(tableName));
 
- if ttEnabledFlag.Checked then DM.macros.setMacro( Query, 'TTENABLED', '(SUBJECTS.ID IN (SELECT ID FROM TT_IDS WHERE TT_FOUND IS NOT NULL) OR (SELECT COUNT(1) FROM TT_IDS)=0)')
-                      else DM.macros.setMacro( Query, 'TTENABLED', '0=0');
 
  If CON_ORGUNI_ID.Text = '' Then DM.macros.setMacro( Query, 'CON_ORGUNI_ID', '0=0')
                             Else DM.macros.setMacro( Query, 'CON_ORGUNI_ID', 'ORGUNI_ID IN ( SELECT ID FROM ORG_UNITS WHERE STRUCT_CODE LIKE '''+dmodule.singleValue('SELECT STRUCT_CODE FROM ORG_UNITS WHERE ID = '+CON_ORGUNI_ID.Text)+'%'')');
 
 End;
-
-procedure TFBrowseSUBJECTS.ttEnabledFlagClick(Sender: TObject);
-begin
-  BRefreshClick(nil);
-end;
 
 procedure TFBrowseSUBJECTS.FormShow(Sender: TObject);
 begin

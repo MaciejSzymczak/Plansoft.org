@@ -645,8 +645,13 @@ export function paintBusy(container, rows, showGroups) {
     if (!byCell.has(k)) byCell.set(k, []);
     byCell.get(k).push(r);
   }
-  for (const [k, list] of byCell) for (const td of cellsAt(container, ...k.split('|'))) {
+  for (const [k, all] of byCell) for (const td of cellsAt(container, ...k.split('|'))) {
     if (td.classList.contains('busy')) continue;   // komórka z zajęciami bieżącego rozkładu
+    // zajętość liczona osobno dla arkuszy (objs, api busy &per=): w arkuszu obiektu tylko jego zajętość, jego wykluczonych
+    // i wspólna (wykładowca / zasób z pozostałych pól) - nie zajęcia obiektów z innych arkuszy
+    const obj = td.dataset.obj;
+    const list = obj ? all.filter(x => !x.objs || x.common || x.objs.includes(obj)) : all;
+    if (!list.length) continue;
     const types = [...new Set(list.flatMap(x => x.types.split('')))];
     const dot = document.createElement('span');
     dot.className = 'busy-dot';

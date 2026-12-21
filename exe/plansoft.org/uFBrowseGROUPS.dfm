@@ -587,19 +587,6 @@ inherited FBrowseGROUPS: TFBrowseGROUPS
           Visible = False
           OnClick = BKonsolidateClick
         end
-        object ttEnabled: TCheckBox
-          Tag = 67108864
-          Left = 654
-          Top = 34
-          Width = 195
-          Height = 17
-          Anchors = [akRight, akBottom]
-          Caption = 'Tylko dozwolone kombinacje'
-          Checked = True
-          State = cbChecked
-          TabOrder = 8
-          OnClick = ttEnabledClick
-        end
         object BMassImport: TBitBtn
           Left = 975
           Top = 28
@@ -1446,7 +1433,7 @@ inherited FBrowseGROUPS: TFBrowseGROUPS
                     FieldName = 'TYPE'
                     Title.Caption = 'Typ'
                     Width = 50
-                    Visible = True
+                    Visible = False
                   end
                   item
                     Expanded = False
@@ -2424,7 +2411,6 @@ inherited FBrowseGROUPS: TFBrowseGROUPS
       '    AND %SEARCH'
       '    AND %CONPERMISSIONS'
       '    AND %AVAILABLE'
-      '    AND %TTENABLED'
       '    AND %CON_ORGUNI_ID'
       '%SORTORDER')
     Left = 168

@@ -32,6 +32,9 @@ async function excludedIds(s, ids) {
 }
 
 // GET /api/busy?period&L=1,2&G=..&S=..&modeL=all|any|n&cntL=6,7,8&...&respect=1&sub&form
+//     &per=L|G|S - kilka obiektów tego typu w osobnych arkuszach / kolumnach: każdy wiersz dostaje objs (wybrane obiekty
+//     tego typu, których dotyczy - sam obiekt lub obiekt z nim wykluczony) i common (zajętość wspólna dla wszystkich
+//     arkuszy: wykładowca / zasób z pozostałych pól) - jak perObj w tBusyClassesCache (UFMain.pas)
 //     &avL=..&avG=..&avS=..&avNot=.. - "Gdzie mogę przenieść zajęcia?": zasoby zaznaczonych zajęć (zajęty, gdy zajęty
 //     którykolwiek z nich, z wykluczeniami), avNot - same przenoszone zajęcia nie są zajętością
 // tryb: all = wolny dla wszystkich (zajęty, gdy zajęty dla któregokolwiek), any = wolny dla któregokolwiek
@@ -43,6 +46,8 @@ async function busy(s, url) {
   const period = `day between to_date(:df, 'YYYY-MM-DD') and to_date(:dt, 'YYYY-MM-DD')`;
   const parts = [], counts = [];
   const chosen = {};
+  // zajętość osobno dla każdego arkusza (nie z "Gdzie mogę przenieść" / Planem studiów - ich zajętość jest wspólna)
+  const perType = TYPES[q.get('per')] && idList(q.get(q.get('per'))).length > 1 && !['avL', 'avG', 'avS', 'splL', 'splG'].some(k => q.get(k)) ? q.get('per') : null;
   for (const [t, d] of Object.entries(TYPES)) {
     const ids = idList(q.get(t));
     chosen[t] = ids;
@@ -60,7 +65,7 @@ async function busy(s, url) {
     }
     const all = [...new Set([...ids, ...await excludedIds(s, ids)])];
     const cond = `${d.col} in (${inList(t.toLowerCase(), all, binds)})`;
-    const mode = q.get('mode' + t) || 'all';
+    const mode = t === perType ? 'all' : q.get('mode' + t) || 'all';   // jeden obiekt w arkuszu: "któregokolwiek" bez znaczenia
     let having = '';
     if (mode === 'any') having = `= ${ids.length}`;
     if (mode === 'n') {
@@ -102,12 +107,31 @@ async function busy(s, url) {
 
   const rows = await db.query(s.pool, `
     select classes.id, to_char(classes.day, 'YYYY-MM-DD') day, classes.hour, classes.calc_lecturers, classes.calc_groups, classes.calc_rooms,
+           classes.calc_lec_ids, classes.calc_gro_ids, classes.calc_rom_ids,
            sub.name sub_name, frm.name for_name, ${counts.join(', ')}
       from classes, subjects sub, forms frm
      where sub.id(+) = classes.sub_id and frm.id(+) = classes.for_id
        and classes.id in (${parts.join(' union ')})${respect}${notMoved}`, binds);
+  // per: wybrany obiekt -> on i obiekty z nim wykluczone (jak planner_utils.get_excluded_res_ids) - jedno zapytanie
+  let sets = null;
+  if (perType) {
+    sets = new Map(chosen[perType].map(id => [id, new Set([id])]));
+    try {
+      const b = {};
+      for (const r of await db.query(s.pool, `
+        select res_id, res_id_excluded from exclusions
+         where trunc(sysdate) between nvl(date_from, trunc(sysdate)) and nvl(date_to, trunc(sysdate))
+           and res_id in (${inList('e', chosen[perType], b)})`, b)) sets.get(r.RES_ID).add(r.RES_ID_EXCLUDED);
+    } catch { /* wykluczenia niezainstalowane - tylko same obiekty */ }
+  }
+  const idsCol = { L: 'CALC_LEC_IDS', G: 'CALC_GRO_IDS', S: 'CALC_ROM_IDS' }[perType];
+  const otherCnt = r => ['L', 'G', 'S'].filter(t => t !== perType).reduce((n, t) => n + (r['CNT' + t] || 0), 0) + (r.CNTP || 0);
   return rows.map(r => ({
     id: r.ID, day: r.DAY, hour: r.HOUR,
+    ...(perType ? (() => {
+      const ids = String(r[idsCol] || '').split(';').map(Number).filter(n => n > 0);
+      return { objs: [...sets].filter(([, set]) => ids.some(i => set.has(i))).map(([id]) => String(id)), common: otherCnt(r) > 0 };
+    })() : {}),
     types: (r.CNTL > 0 ? 'W' : '') + (r.CNTG > 0 ? 'G' : '') + (r.CNTS > 0 ? 'S' : '') + (r.CNTP > 0 ? 'P' : ''),
     text: `${r.CNTP > 0 ? 'Plan: ' : ''}${r.SUB_NAME || ''} (${r.FOR_NAME || ''})  Wykładowcy: ${r.CALC_LECTURERS || ''}  Grupy: ${r.CALC_GROUPS || ''}  Zasoby: ${(r.CALC_ROOMS || '').trim()}`,
     groups: r.CALC_GROUPS || '',

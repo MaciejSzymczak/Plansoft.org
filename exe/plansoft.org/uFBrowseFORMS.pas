@@ -30,7 +30,6 @@ type
     Shape1: TShape;
     LabelCOLOUR: TLabel;
     ColorDialog: TColorDialog;
-    ttEnabledFlag: TCheckBox;
     BMassImport: TBitBtn;
     Label2: TLabel;
     DESC1: TDBEdit;
@@ -50,7 +49,6 @@ type
     procedure QueryBeforeEdit(DataSet: TDataSet);
     procedure GridDrawColumnCell(Sender: TObject; const Rect: TRect;
       DataCol: Integer; Column: TColumn; State: TGridDrawState);
-    procedure ttEnabledFlagClick(Sender: TObject);
     procedure BMassImportClick(Sender: TObject);
     procedure FormShow(Sender: TObject);
     procedure BUpdChild1Click(Sender: TObject);
@@ -102,8 +100,6 @@ Procedure TFBrowseFORMS.CustomConditions;
 Begin
  DM.macros.setMacro(query, 'CONPERMISSIONS', getWhereClause(tableName));
 
- if ttEnabledFlag.Checked then DM.macros.setMacro( Query, 'TTENABLED', '(FORMS.ID IN (SELECT  ID FROM TT_IDS WHERE TT_FOUND IS NOT NULL) OR (SELECT COUNT(1) FROM TT_IDS)=0)')
-                      else DM.macros.setMacro( Query, 'TTENABLED', '0=0');
 
  If CON_TYPE_ID.Text = '' Then DM.macros.setMacro(query, 'CON_TYPE', '0=0')
                           Else DM.macros.setMacro(query, 'CON_TYPE', 'KIND = ''' + CON_TYPE_ID.Text + '''');
@@ -173,11 +169,6 @@ begin
    Grid.Canvas.Brush.Color := QUERY.FieldByName('COLOUR').AsInteger;
    Grid.Canvas.FillRect(Rect);
   End;
-end;
-
-procedure TFBrowseFORMS.ttEnabledFlagClick(Sender: TObject);
-begin
-  BRefreshClick(nil);
 end;
 
 procedure TFBrowseFORMS.BMassImportClick(Sender: TObject);

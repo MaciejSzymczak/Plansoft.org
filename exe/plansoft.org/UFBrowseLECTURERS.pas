@@ -72,7 +72,6 @@ type
     GExclusions: TRxDBGrid;
     QExclusions: TADOQuery;
     DSExclusions: TDataSource;
-    ttEnabled: TCheckBox;
     BMassImport: TBitBtn;
     EMAIL: TDBEdit;
     LEmail: TLabel;
@@ -108,7 +107,6 @@ type
     procedure RightPageMouseDown(Sender: TObject; Button: TMouseButton;
       Shift: TShiftState; X, Y: Integer);
     procedure BUpdChild1Click(Sender: TObject);
-    procedure ttEnabledClick(Sender: TObject);
     procedure FormShow(Sender: TObject);
     procedure BMassImportClick(Sender: TObject);
     procedure BUpdChild2Click(Sender: TObject);
@@ -219,8 +217,6 @@ Begin
  DM.macros.setMacro( Query, 'CONPERMISSIONS', getWhereClause(tableName));
  DM.macros.setMacro( Query, 'AVAILABLE', available);
 
- if ttEnabled.Checked then DM.macros.setMacro( Query, 'TTENABLED', '(LECTURERS.ID IN (SELECT  ID FROM TT_IDS WHERE TT_FOUND IS NOT NULL) OR (SELECT COUNT(1) FROM TT_IDS)=0)')
-                      else DM.macros.setMacro( Query, 'TTENABLED', '0=0');
 
  If CON_ORGUNI_ID.Text = '' Then DM.macros.setMacro( Query, 'CON_ORGUNI_ID', '0=0')
                             Else DM.macros.setMacro( Query, 'CON_ORGUNI_ID', 'ORGUNI_ID IN ( SELECT ID FROM ORG_UNITS WHERE STRUCT_CODE LIKE '''+dmodule.singleValue('SELECT STRUCT_CODE FROM ORG_UNITS WHERE ID = '+CON_ORGUNI_ID.Text)+'%'')');
@@ -480,11 +476,6 @@ end;
 procedure TFBrowseLECTURERS.BUpdChild1Click(Sender: TObject);
 begin
   AutoCreate.CLASSESShowModalAsBrowser(Query['Id'] ,'', '', '','','','',false, true);
-end;
-
-procedure TFBrowseLECTURERS.ttEnabledClick(Sender: TObject);
-begin
-  BRefreshClick(nil);
 end;
 
 procedure TFBrowseLECTURERS.FormShow(Sender: TObject);

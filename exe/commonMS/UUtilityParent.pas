@@ -852,12 +852,27 @@ Begin
   End;
 End;
 
+// 2026-12: was MessageBox (buttons in the language of Windows: Yes / No) - now a VCL dialog with Polish captions;
+// the result is the same: id_yes (= mrYes) / id_no (= mrNo)
 Function Question(S : String) : Integer;
-Var H : String;
+Var dlg : TForm;
+    t   : Integer;
 Begin
- S := S + Char(0);
- H := sPYTANIE;
- Result := MessageBox(0, @S[1], @H[1], MB_YESNO + MB_ICONQUESTION + MB_TASKMODAL);
+ dlg := CreateMessageDialog(S, mtConfirmation, [mbYes, mbNo]);
+ try
+  dlg.Caption := sPYTANIE;
+  For t := 0 To dlg.ComponentCount - 1 Do
+   If dlg.Components[t] is TButton Then
+    With TButton(dlg.Components[t]) Do
+     Case ModalResult Of
+      mrYes : Caption := '&Tak';
+      mrNo  : Caption := '&Nie';
+     End;
+  Result := dlg.ShowModal;
+  If Result <> mrYes Then Result := id_no; // closed with Esc / the cross = No (as MessageBox MB_YESNO)
+ finally
+  dlg.Free;
+ end;
 End;
 
 

@@ -463,19 +463,6 @@ inherited FBrowseFORMS: TFBrowseFORMS
             0000000000000000000000000000000000000000000000000000000000000000
             0000000000000000000000000000000000000000000000000000}
         end
-        object ttEnabledFlag: TCheckBox
-          Tag = 67108864
-          Left = 842
-          Top = 8
-          Width = 210
-          Height = 17
-          Anchors = [akRight, akBottom]
-          Caption = 'Tylko dozwolone kombinacje'
-          Checked = True
-          State = cbChecked
-          TabOrder = 6
-          OnClick = ttEnabledFlagClick
-        end
         object BMassImport: TBitBtn
           Left = 1058
           Top = 4
@@ -960,7 +947,6 @@ inherited FBrowseFORMS: TFBrowseFORMS
       '   AND %SEARCH '
       '   AND %CONPERMISSIONS '
       '   AND %CON_TYPE'
-      '   AND %TTENABLED'
       '%SORTORDER'
       '')
     Left = 284

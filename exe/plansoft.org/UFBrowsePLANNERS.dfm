@@ -385,18 +385,6 @@ inherited FBrowsePLANNERS: TFBrowsePLANNERS
       inherited CustomPanel: TPanel
         Width = 977
         Height = 42
-        object ttEnabled: TCheckBox
-          Left = 145
-          Top = 8
-          Width = 161
-          Height = 17
-          Anchors = [akRight, akBottom]
-          Caption = 'Tylko dozwolone kombinacje'
-          Checked = True
-          State = cbChecked
-          TabOrder = 0
-          OnClick = ttEnabledClick
-        end
         object BPlannerPermissions: TBitBtn
           Left = 8
           Top = 8
@@ -1687,7 +1675,6 @@ inherited FBrowsePLANNERS: TFBrowsePLANNERS
       'WHERE PLA_ORGUNI_ID = ORG_UNITS.ID(+)'
       '   AND %CONDITIONALS'
       '   AND %SEARCH'
-      '   AND %TTENABLED'
       '   AND %TYPEFILTER'
       '%SORTORDER')
     Left = 144

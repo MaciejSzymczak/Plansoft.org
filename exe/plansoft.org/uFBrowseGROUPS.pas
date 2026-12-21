@@ -67,7 +67,6 @@ type
     str_name_lov: TComboBox;
     QParents: TADOQuery;
     QDetails: TADOQuery;
-    ttEnabled: TCheckBox;
     BMassImport: TBitBtn;
     BABBREVIATION: TBitBtn;
     LEmail: TLabel;
@@ -137,7 +136,6 @@ type
     procedure RightPageMouseDown(Sender: TObject; Button: TMouseButton;
       Shift: TShiftState; X, Y: Integer);
     procedure BUpdChild1Click(Sender: TObject);
-    procedure ttEnabledClick(Sender: TObject);
     procedure FormShow(Sender: TObject);
     procedure BMassImportClick(Sender: TObject);
     procedure BABBREVIATIONClick(Sender: TObject);
@@ -262,8 +260,6 @@ Begin
  DM.macros.setMacro(query, 'CONPERMISSIONS', getWhereClause(tableName));
  DM.macros.setMacro(query, 'AVAILABLE', available);
 
- if ttEnabled.Checked then DM.macros.setMacro( Query, 'TTENABLED', '(GROUPS.ID IN (SELECT  ID FROM TT_IDS WHERE TT_FOUND IS NOT NULL) OR (SELECT COUNT(1) FROM TT_IDS)=0)')
-                      else DM.macros.setMacro( Query, 'TTENABLED', '0=0');
 
  If CON_GT_ID.Text = '' Then DM.macros.setMacro(query, 'CON_GROUP_TYPE', '0=0')
                         Else DM.macros.setMacro(query, 'CON_GROUP_TYPE', 'GT.CODE = ''' + CON_GT_ID.Text + '''');
@@ -580,11 +576,6 @@ end;
 procedure TFBrowseGROUPS.BUpdChild1Click(Sender: TObject);
 begin
   AutoCreate.CLASSESShowModalAsBrowser('', Query['Id'], '', '','','','',false, true);
-end;
-
-procedure TFBrowseGROUPS.ttEnabledClick(Sender: TObject);
-begin
-  BRefreshClick(nil);
 end;
 
 procedure TFBrowseGROUPS.FormCreate(Sender: TObject);

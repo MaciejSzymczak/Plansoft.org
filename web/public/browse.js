@@ -446,6 +446,7 @@ export class BrowseWindow {
     kind.firstChild.remove();   // bez pustej pozycji
     kind.value = this.hierKind || 'STREAM';
     kind.title = 'Rodzaj hierarchii';
+    kind.hidden = true;   // 2026-12: rodzaj hierarchii ukryty (jak Panel5 w Delphi) - zawsze bieżący rodzaj (domyślnie Potok)
     kind.addEventListener('change', () => { this.hierKind = kind.value; load(); });
     head.append(kind);
     const lists = el('div', 'b-hier-lists');
