@@ -548,8 +548,8 @@ begin
         sub_id             := fieldbyname('sub_id').asinteger;
         for_id             := fieldbyname('for_id').asinteger;
         for_kind           := fieldbyname('for_kind').asString;
-        sub_abbreviation   := fieldbyname('sub_abbreviation').asString;
-        sub_name           := fieldbyname('sub_name').asString;
+        sub_abbreviation   := Copy(fieldbyname('sub_abbreviation').asString, 1, 30);
+        sub_name           := Copy(fieldbyname('sub_name').asString, 1, 100);
         sub_colour         := fieldbyname('sub_colour').asinteger;
         for_colour         := fieldbyname('for_colour').asinteger;
         owner_colour       := fieldbyname('owner_colour').asinteger;

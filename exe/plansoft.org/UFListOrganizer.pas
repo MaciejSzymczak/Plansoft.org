@@ -327,7 +327,7 @@ var InItems, OutItems, OutItems_dsp: String;
 begin
   WordDelim := ';';
   InItems := replace(FListOrganizer.lbIds.Items.CommaText,',',';');
-  OutItems := getChildsAndParents(InItems, '', true, false, true);
+  OutItems := getChildsAndParents(InItems, '', true, false, false); {2026-12: only exclusions with print_exclusion='+', as the grid/WWW/ICS}
   //ConGroup.Text := getChildsAndParents(InItems, '', true, false, true);
   //conResCat0.Text := getChildsAndParents(InItems, '', true, false, true);
   //conResCat1.Text := getChildsAndParents(InItems, '', true, false, true);

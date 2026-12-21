@@ -639,9 +639,17 @@ inherited FBrowseLECTURERS: TFBrowseLECTURERS
             Height = 457
             Align = alClient
             TabOrder = 0
+            object SplitterExcl: TSplitter
+              Left = 1
+              Top = 205
+              Width = 2
+              Height = 8
+              Cursor = crVSplit
+              Align = alTop
+            end
             object Splitter2: TSplitter
               Left = 1
-              Top = 186
+              Top = 343
               Width = 309
               Height = 8
               Cursor = crVSplit
@@ -649,9 +657,9 @@ inherited FBrowseLECTURERS: TFBrowseLECTURERS
             end
             object pparents: TPanel
               Left = 1
-              Top = 25
+              Top = 213
               Width = 309
-              Height = 161
+              Height = 130
               Align = alTop
               Caption = 'pparents'
               TabOrder = 0
@@ -865,9 +873,9 @@ inherited FBrowseLECTURERS: TFBrowseLECTURERS
             end
             object pdetails: TPanel
               Left = 1
-              Top = 194
+              Top = 351
               Width = 309
-              Height = 262
+              Height = 150
               Align = alClient
               Caption = 'pdetails'
               TabOrder = 1
@@ -1104,6 +1112,88 @@ inherited FBrowseLECTURERS: TFBrowseLECTURERS
                   'Potok'
                   'Struktura organizacyjna'
                   'Inne')
+              end
+            end
+            object pExclusions: TPanel
+              Left = 1
+              Top = 25
+              Width = 2
+              Height = 180
+              Align = alTop
+              TabOrder = 3
+              object pExclusionsTitle: TPanel
+                Left = 1
+                Top = 1
+                Width = 0
+                Height = 16
+                Align = alTop
+                Caption = 'Wykluczenia'
+                TabOrder = 0
+              end
+              object pExclusionsButtons: TPanel
+                Left = 1
+                Top = 58
+                Width = 0
+                Height = 41
+                Align = alBottom
+                TabOrder = 1
+                object BAddExclusion: TBitBtn
+                  Left = 8
+                  Top = 8
+                  Width = 129
+                  Height = 25
+                  Caption = 'Dodaj wykluczenie'
+                  TabOrder = 0
+                  OnClick = BAddExclusionClick
+                end
+                object BDelExclusion: TBitBtn
+                  Left = 144
+                  Top = 8
+                  Width = 65
+                  Height = 25
+                  Caption = 'Usu'#324
+                  TabOrder = 1
+                  OnClick = BDelExclusionClick
+                end
+              end
+              object GExclusions: TRxDBGrid
+                Left = 1
+                Top = 17
+                Width = 0
+                Height = 41
+                Align = alClient
+                DataSource = DSExclusions
+                Options = [dgTitles, dgColLines, dgRowLines, dgRowSelect, dgAlwaysShowSelection, dgCancelOnExit]
+                ReadOnly = True
+                TabOrder = 2
+                TitleFont.Charset = DEFAULT_CHARSET
+                TitleFont.Color = clWindowText
+                TitleFont.Height = -11
+                TitleFont.Name = 'MS Sans Serif'
+                TitleFont.Style = [fsBold]
+                Columns = <
+                  item
+                    Expanded = False
+                    FieldName = 'res_excluded_dsp'
+                    Title.Caption = 'Nazwa'
+                    Width = 220
+                    Visible = True
+                  end
+                  item
+                    Expanded = False
+                    FieldName = 'TYPE'
+                    Title.Caption = 'Typ'
+                    Width = 50
+                    Visible = True
+                  end
+                  item
+                    Expanded = False
+                    FieldName = 'PRINT_EXCLUSION'
+                    Title.Alignment = taCenter
+                    Title.Caption = 'Poka'#380' wykluczenie'
+                    Width = 111
+                    Visible = True
+                  end>
               end
             end
           end
@@ -2060,6 +2150,30 @@ inherited FBrowseLECTURERS: TFBrowseLECTURERS
         'd = parent_id  '
       '  start with parent_id=:ID')
     Left = 924
+    Top = 284
+  end
+  object QExclusions: TADOQuery
+    Connection = DModule.ADOConnection
+    CursorLocation = clUseServer
+    Parameters = <
+      item
+        Name = 'id'
+        DataType = ftString
+        Size = 1
+        Value = '0'
+      end>
+    SQL.Strings = (
+      
+        'select id,res_excluded_dsp, date_from, date_to, res_id, res_id_e' +
+        'xcluded, PRINT_EXCLUSION, type'
+      '  from exclusions_v'
+      '  where res_id=:id')
+    Left = 980
+    Top = 228
+  end
+  object DSExclusions: TDataSource
+    DataSet = QExclusions
+    Left = 980
     Top = 284
   end
 end

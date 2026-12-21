@@ -99,6 +99,9 @@ Const MaxAllLecturers     =  10000;
       ClassNotFound  =    0;
       ClassFound     =    1;
       ClassError     =    2;
+      // 2026-12 (exclusions of groups): no own class in the cell, but classes of 2+ excluded groups (shown in grey,
+      // edited after choosing one from a list); the single excluded class is returned as ClassFound
+      ClassMulti     =    3;
 
       bool_reloadFromDatbase = true;
       bool_NOTreloadFromDatbase = false;
@@ -108,23 +111,27 @@ Type
      TColors = Array[0..maxInClass] Of integer;
 
 // SError( intToStr(sizeOf(TClass_)) );
+// 2026-12: all texts are long strings (before: string[n] - every cell of the grid cache took 1592 bytes even when
+// empty, a year of a 15-minute grid = ~35 MB per shown resource; now ~250 bytes). Texts longer than the old fields
+// are cut where they were cut before: FieldsToClass (sub_abbreviation 30, sub_name 100), planner_utils_insert_classes (owner 255).
+// Never copy / clear this record with Move / FillChar (the strings are reference counted).
 Type TClass_    = Record
                   id              : integer;
                   day             : TTimeStamp;
                   hour            : integer;
                   fill            : integer;
                   sub_id          : integer;
-                  sub_abbreviation: string[30];
-                  sub_name        : string[100];
+                  sub_abbreviation: string;
+                  sub_name        : string;
                   sub_colour      : integer;
                   for_colour      : integer;
                   owner_colour    : integer;
                   creator_colour  : integer;
                   class_colour    : integer;
                   for_id          : integer;
-                  for_abbreviation: string[30];
-                  for_name        : string[30];
-                  for_kind        : string[1];
+                  for_abbreviation: string;
+                  for_name        : string;
+                  for_kind        : string;
                   calc_lecturers  : string;
                   calc_groups     : string;
                   calc_rooms      : string;
@@ -132,12 +139,12 @@ Type TClass_    = Record
                   calc_gro_ids    : string;
                   calc_rom_ids    : string;
                   calc_rescat_ids : string;
-                  created_by      : string[30];
-                  owner           : string[255];
-                  desc1           : string[255];
-                  desc2           : string[255];
-                  desc3           : string[255];
-                  desc4           : string[255];
+                  created_by      : string;
+                  owner           : string;
+                  desc1           : string;
+                  desc2           : string;
+                  desc3           : string;
+                  desc4           : string;
                  End;
 
 // list of parallel classes occupying one day/hour cell (used by the Przedmiot/subject view, where several classes can run in the same slot)
@@ -1796,8 +1803,8 @@ Begin
    Class_.SUB_ID             := getIntValue(F.SUB_ID);
    Class_.FOR_ID             := getIntValue(F.FOR_ID);
    Class_.FOR_KIND           := getStrValue(F.FOR_KIND);
-   CLASS_.SUB_abbreviation   := getStrValue(F.SUB_abbreviation);
-   CLASS_.SUB_NAME           := getStrValue(F.SUB_NAME);
+   CLASS_.SUB_abbreviation   := Copy(getStrValue(F.SUB_abbreviation), 1, 30);  // the length of the former string[30]
+   CLASS_.SUB_NAME           := Copy(getStrValue(F.SUB_NAME), 1, 100);         // the length of the former string[100]
    CLASS_.SUB_COLOUR         := getIntValue(F.SUB_COLOUR);
    CLASS_.FOR_COLOUR         := getIntValue(F.FOR_COLOUR);
    CLASS_.OWNER_COLOUR       := getIntValue(F.OWNER_COLOUR);

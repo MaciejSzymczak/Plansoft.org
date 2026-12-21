@@ -1153,6 +1153,13 @@ create or replace package body planner_utils is
         lockid     integer;
         lockstatus integer;
       begin
+        -- 2026-12: an empty id is not a resource - a class without lecturers or rooms gives one empty word
+        -- ('' -> split_words -> ''), as do 'a;;b' and 'a;'. Locking it made all such classes share one key
+        -- per term ('CLA:L::<day>:<hour>'): two unrelated classes without e.g. a room, saved by two users at
+        -- the same day and hour, gave a false ORA-20050 "Inny uzytkownik wlasnie modyfikuje dane".
+        if trim(presId) is null then
+          return;
+        end if;
         lockname := 'CLA:'||presType||':'||presId||':'||to_char(vday,'YYYYMMDD')||':'||phour;
         -- NOTE: deliberately NOT using dbms_lock.allocate_unique here - it issues an implicit
         -- COMMIT of the caller's transaction as a side effect (undocumented-ish but well-known

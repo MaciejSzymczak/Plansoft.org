@@ -57,6 +57,15 @@ type
     str_name_lov: TComboBox;
     QParents: TADOQuery;
     QDetails: TADOQuery;
+    SplitterExcl: TSplitter;
+    pExclusions: TPanel;
+    pExclusionsTitle: TPanel;
+    pExclusionsButtons: TPanel;
+    BAddExclusion: TBitBtn;
+    BDelExclusion: TBitBtn;
+    GExclusions: TRxDBGrid;
+    QExclusions: TADOQuery;
+    DSExclusions: TDataSource;
     ttEnabled: TCheckBox;
     GroupGeolocation: TGroupBox;
     google_location: TDBEdit;
@@ -126,6 +135,8 @@ type
     procedure SpeedButton2Click(Sender: TObject);
     procedure SpeedButton3Click(Sender: TObject);
     procedure SpeedButton1Click(Sender: TObject);
+    procedure BAddExclusionClick(Sender: TObject);
+    procedure BDelExclusionClick(Sender: TObject);
   private
     Counter  : Integer;
     priorPos : string;
@@ -160,7 +171,7 @@ implementation
 {$R *.DFM}
 
 
-uses DM, UUtilityParent, autoCreate, UFMain, uflookupWindow, UFMassImport,
+uses DM, UUtilities, UUtilityParent, autoCreate, UFMain, uflookupWindow, UFMassImport,
   UFProgramSettings, UFSharing, UFExclusiveParent;
 
 procedure TFBrowseROOMS.FormCreate(Sender: TObject);
@@ -333,7 +344,26 @@ begin
   End;
   QParents.Open;
 
+  // 2026-12: exclusions (as in FBrowseGROUPS)
+  QExclusions.Close;
+  If Query.IsEmpty Then QExclusions.Parameters.paramByName('ID').value := '-1'
+                   Else QExclusions.Parameters.paramByName('ID').value := NVL(Query.FieldByName('ID').AsString,'-1');
+  QExclusions.Open;
+
   Counter := 1;
+end;
+
+// 2026-12: exclusions of rooms / resources - the common code in UUtilities (exclusionsAdd / exclusionsRemove)
+procedure TFBrowseROOMS.BAddExclusionClick(Sender: TObject);
+begin
+  If Query.IsEmpty Then Exit;
+  if UUtilities.exclusionsAdd('R', Query.FieldByName('ID').AsString) then refreshDetails;
+end;
+
+procedure TFBrowseROOMS.BDelExclusionClick(Sender: TObject);
+begin
+  If QExclusions.IsEmpty Then Exit;
+  if UUtilities.exclusionsRemove(QExclusions.FieldByName('res_id').AsString, QExclusions.FieldByName('res_id_excluded').AsString) then refreshDetails;
 end;
 
 procedure TFBrowseROOMS.TimerDetailsTimer(Sender: TObject);
@@ -405,12 +435,14 @@ end;
 
 procedure TFBrowseROOMS.xflexClick(Sender: TObject);
 begin
- insert_str_elem(true);
+ if UUtilities.warnObsoleteHierarchy then // 2026-12: question Tak / Nie before the old mechanism is used
+   insert_str_elem(true);
 end;
 
 procedure TFBrowseROOMS.AddDetailClick(Sender: TObject);
 begin
- insert_str_elem(false);
+ if UUtilities.warnObsoleteHierarchy then // 2026-12: question Tak / Nie before the old mechanism is used
+   insert_str_elem(false);
 end;
 
 procedure TFBrowseROOMS.delete_str_elem(parent : boolean);
@@ -509,7 +541,7 @@ begin
      BMassImport.Visible := false;
    end;
   end;
-  RightPage.Visible := dmodule.dbgetSystemParam('CHILD_AND_PARENTS_ROM','-') = '+'; //2026-07: hide childs/parents hierarchy tab when planner_utils skips this expansion for rooms
+  RightPage.Visible := dmodule.dbgetSystemParam('CHILDS_AND_PARENTS_ROM','-') = '+'; //2026-07: hide childs/parents hierarchy tab when planner_utils skips this expansion for rooms
   google_locationExit(nil);
 end;
 

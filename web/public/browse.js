@@ -273,6 +273,8 @@ export class BrowseWindow {
     form.append(this.formError, actions);
     form.addEventListener('submit', e => { e.preventDefault(); this.save(); });
     w.append(form);
+    // 2026-12: Wykluczenia nad przestarzałymi zależnościami nadrzędny / podrzędny (jak w Delphi)
+    if (this.meta.exclusions && this.mode !== 'insert' && this.current) this.renderExclusions(w, readOnly);
     if (this.meta.hierarchy && this.mode !== 'insert' && this.current) this.renderHierarchy(w, readOnly);
   }
 
@@ -487,6 +489,8 @@ export class BrowseWindow {
   // wybór rekordów tego samego słownika do powiązania (jak LookupWindow z wielokrotnym wyborem)
   pickRelated(parent, reload) {
     const box = el('div', 'b-confirm b-pick');
+    // 2026-12: the old parent / child mechanism is obsolete - exclusions instead (UUtilities.warnObsoleteHierarchy in Delphi)
+    box.append(el('p', 'error', 'Zasoby nadrzędne / podrzędne to PRZESTARZAŁY mechanizm. Zamiast niego używaj Wykluczeń (sekcja "Wykluczenia" powyżej): są szybsze, baza danych gwarantuje brak konfliktów, a zajęcia wykluczone są widoczne w siatce i na wydrukach.'));
     box.append(el('p', '', parent ? 'Wybierz rekordy nadrzędne:' : 'Wybierz rekordy podrzędne:'));
     const q = el('input'); q.type = 'search'; q.placeholder = 'Szukaj…';
     const list = el('div', 'b-pick-list');
@@ -512,6 +516,87 @@ export class BrowseWindow {
       } catch (e) { err.textContent = e.message; err.hidden = false; }
     });
     box.append(q, list, excl, err, ok, button('Anuluj', 'secondary', () => box.remove()));
+    this.formWrap.prepend(box);
+    q.focus();
+    load();
+  }
+
+  // --- wykluczenia (wykładowcy, grupy, zasoby): obiekty, które nie mogą mieć zajęć w tym samym czasie (zakładka "Wykluczenia" w Delphi) ---
+  async renderExclusions(w, readOnly) {
+    const box = el('section', 'b-hier');
+    const head = el('div', 'b-hier-head');
+    head.append(el('h3', '', 'Wykluczenia'), el('span', 'spacer'));
+    head.title = 'Wykluczone obiekty nie mogą mieć zajęć w tym samym czasie co ten obiekt.';
+    const id = this.current.id;
+    const list = el('div', 'b-hier-list');
+    const load = async () => {
+      let items;
+      try { items = await this.api(`browse/${this.type}/${id}/exclusions`); } catch (e) { list.textContent = e.message; return; }
+      if (!this.current || this.current.id !== id) return;
+      list.innerHTML = '';
+      if (!items.length) list.append(el('p', 'muted', 'Brak.'));
+      for (const i of items) {
+        const row = el('div', 'b-hier-row');
+        row.append(el('span', '', i.name || '?'), el('span', 'muted', i.print ? ' (drukowana na rozkładzie)' : ' (niedrukowana)'), el('span', 'spacer'));
+        if (!readOnly) {
+          row.append(button('Usuń', 'link', async () => {
+            try { await this.api(`browse/${this.type}/${id}/exclusions/${i.id}`, undefined, 'DELETE'); load(); }
+            catch (e) { this.showError(e.message); }
+          }));
+        }
+        list.append(row);
+      }
+    };
+    if (!readOnly) head.append(button('Dodaj wykluczenie', 'secondary small', () => this.pickExclusions(load)));
+    box.append(head, list);
+    w.append(box);
+    load();
+  }
+
+  // wybór obiektów do wykluczenia (LookupWindow w UUtilities.exclusionsAdd); "drukuj" - pytanie o pokazywanie na rozkładzie
+  pickExclusions(reload) {
+    const box = el('div', 'b-confirm b-pick');
+    box.append(el('p', '', 'Wybierz obiekty, które nie mogą mieć zajęć w tym samym czasie:'));
+    const q = el('input'); q.type = 'search'; q.placeholder = 'Szukaj…';
+    const list = el('div', 'b-pick-list');
+    const pr = el('label', 'check'); const prc = el('input'); prc.type = 'checkbox';
+    pr.append(prc, ' Wykluczenie ma być pokazywane na rozkładzie (siatka, wydruk)');
+    const chosen = new Set();
+    const load = async () => {
+      const rows = await this.api(`browse/${this.type}?q=${encodeURIComponent(q.value.trim())}`);
+      list.innerHTML = '';
+      for (const r of rows.filter(x => x.id !== this.current.id).slice(0, 200)) {
+        const l = el('label', 'check'); const c = el('input'); c.type = 'checkbox'; c.checked = chosen.has(r.id);
+        c.addEventListener('change', () => (c.checked ? chosen.add(r.id) : chosen.delete(r.id)));
+        l.append(c, ' ' + this.recordName(r));
+        list.append(l);
+      }
+    };
+    let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 300); });
+    const err = el('p', 'error'); err.hidden = true;
+    const send = async confirm => {
+      const r = await this.api(`browse/${this.type}/${this.current.id}/exclusions`, { ids: [...chosen], print: prc.checked, confirm });
+      if (r.status === 'conflicts') return r;
+      box.remove(); reload(); return null;
+    };
+    const ok = button('Dodaj', 'primary', async () => {
+      err.hidden = true;
+      try {
+        const r = await send(false);
+        if (!r) return;
+        // obiekty mają już zajęcia w tych samych terminach: istniejące konflikty zostają, nowe nie będą dopuszczone
+        const c = el('div', 'b-confirm');
+        c.append(el('p', '', 'Istnieją terminy, w których oba obiekty mają zajęcia w tym samym czasie. Rozumiem, że zezwalasz na istniejące konflikty, lecz nie chcesz pozwolić na wystąpienie nowych, tak?'));
+        for (const x of r.conflicts) c.append(el('p', 'muted', `${x.name}: ${x.terms.join(', ')}${x.count > x.terms.length ? ` … (razem ${x.count})` : ''}`));
+        const yes = button('Tak, dodaj', 'primary', async () => {
+          try { await send(true); } catch (e) { c.remove(); err.textContent = e.message; err.hidden = false; }
+        });
+        c.append(yes, button('Anuluj', 'secondary', () => c.remove()));
+        box.prepend(c);
+        yes.focus();
+      } catch (e) { err.textContent = e.message; err.hidden = false; }
+    });
+    box.append(q, list, pr, err, ok, button('Anuluj', 'secondary', () => box.remove()));
     this.formWrap.prepend(box);
     q.focus();
     load();

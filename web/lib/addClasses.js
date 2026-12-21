@@ -34,8 +34,10 @@ async function missingPermissions(s, table, col, list) {
   return missing.map(id => names.get(id) || `#${id} (nie istnieje)`);
 }
 
-// zasoby z nadrzędnymi, podrzędnymi (potok) i wykluczeniami - jak getChildsAndParents(..., normalMode=true)
-async function withChildsAndParents(s, list) {
+// zasoby z nadrzędnymi, podrzędnymi (potok) i wykluczeniami - jak getChildsAndParents(..., normalMode)
+// printOnly = tylko wykluczenia z "pokaż" (print_exclusion = '+', normalMode=false) - do wyświetlania (raporty, "Zależne");
+// sprawdzanie konfliktów - wszystkie wykluczenia (printOnly = false)
+async function withChildsAndParents(s, list, printOnly = false) {
   const out = new Set(list);
   for (const id of list) {
     const rows = await db.query(s.pool, `
@@ -50,7 +52,7 @@ async function withChildsAndParents(s, list) {
          connect by prior str_name_lov = 'STREAM' and prior child_id = parent_id
          start with parent_id = :id2
         union
-        select res_id_excluded from exclusions where res_id = :id3)`, { id1: id, id2: id, id3: id });
+        select res_id_excluded from exclusions where res_id = :id3${printOnly ? " and print_exclusion = '+'" : ''})`, { id1: id, id2: id, id3: id });
     rows.forEach(r => { if (r.ID) out.add(r.ID); });
   }
   return [...out];
@@ -240,6 +242,8 @@ function writeError(e) {
   const msg = String(e.message || e);
   if (e.errorNum === 1) return httpError(409, 'Nie można zapisać zajęcia ze względu na konflikt (w międzyczasie ktoś mógł zaplanować zajęcia w tym terminie).\n\nSzczegóły: ' + msg.split('\n')[0]);
   if (/ORA-20050/.test(msg)) return httpError(409, 'Inny użytkownik właśnie modyfikuje dane, spróbuj za chwilę.');
+  // trigger GRO_CLA_EXCLUSIONS_T: a class of an excluded group at the same time (e.g. saved meanwhile by another user)
+  if (/ORA-20060/.test(msg)) return httpError(409, 'Nie można zapisać zajęcia - konflikt z wykluczeniem grup:\n' + (msg.match(/ORA-20060: ([^\n]*)/) || [])[1]);
   if (/ORA-20000/.test(msg)) return httpError(400, 'Nie można zapisać zajęcia:\n' + msg.split('\n')[0].replace(/^ORA-20000: /, ''));
   return httpError(500, 'Nie można zapisać zajęcia ze względu na nieoczekiwany błąd w bazie danych:\n' + msg.split('\n')[0]);
 }

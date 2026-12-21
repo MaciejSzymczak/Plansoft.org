@@ -441,7 +441,7 @@ export function fillClasses(container, data, layout, helpers) {
   applySizes(table, layout);
   for (const td of container.cells.values()) {
     if (td.classList.contains('busy')) {
-      td.classList.remove('busy', 'multi', 'reservation', 'stack', 'stack-horizontal', 'stack-vertical', 'mg-down', 'mg-right', 'mg-v', 'mg-h');
+      td.classList.remove('busy', 'multi', 'excl', 'excl-many', 'reservation', 'stack', 'stack-horizontal', 'stack-vertical', 'mg-down', 'mg-right', 'mg-v', 'mg-h');
       td.textContent = ''; td.removeAttribute('title'); td.style.cssText = ''; delete td.dataset.cla; delete td.dataset.grp;
     }
     td._units = null;
@@ -450,7 +450,9 @@ export function fillClasses(container, data, layout, helpers) {
   // osobne arkusze: zajęcie w arkuszu każdego wybranego obiektu, który w nim uczestniczy
   const blockIds = container.blockIds || [''];
   const idsField = { L: 'lecIds', G: 'groIds', S: 'romIds' }[container.blockType];
-  const objsOf = c => (blockIds[0] === '' || !idsField ? [''] : String(c[idsField] || '').split(';').map(s => s.trim()).filter(id => blockIds.includes(id)));
+  // zajęcie obiektu wykluczonego (exclFor, 2026-12): w arkuszach obiektów, z którymi jest wykluczony
+  const objsOf = c => (blockIds[0] === '' || !idsField ? [''] : c.exclFor ? c.exclFor.filter(id => blockIds.includes(id))
+    : String(c[idsField] || '').split(';').map(s => s.trim()).filter(id => blockIds.includes(id)));
   const byCell = new Map();
   for (const c of data.classes) {
     for (const obj of objsOf(c)) {
@@ -458,6 +460,12 @@ export function fillClasses(container, data, layout, helpers) {
       if (!byCell.has(key)) byCell.set(key, []);
       byCell.get(key).push(c);
     }
+  }
+  // wykluczenia (jak ccCellResult w UFMain.pas): zajęcie samego obiektu zawsze wygrywa - zajęcia wykluczonych tylko
+  // w komórce bez własnych zajęć; jedno - zwykłe zajęcie z szarym trójkątem, kilka - szara komórka z listą
+  for (const [key, list] of byCell) {
+    const own = list.filter(x => !x.exclFor);
+    if (own.length && own.length < list.length) byCell.set(key, own);
   }
   // "Wiele obiektów" - w poziomie / w pionie: każde zajęcie komórki w osobnym kwadraciku (obok siebie / jeden pod
   // drugim), np. 5 wybranych wykładowców z zajęciami w tym terminie - 5 kwadracików; razem - pierwsze zajęcie komórki
@@ -497,7 +505,9 @@ export function fillClasses(container, data, layout, helpers) {
     const td = container.cells.get(key);
     if (!td) continue;
     const c = list[0];
+    const excl = !!c.exclFor;   // po filtrze wyżej: wszystkie zajęcia komórki są zajęciami wykluczonych
     td.classList.add('busy');
+    if (excl) td.classList.add('excl');
     td.dataset.cla = list.map(x => x.id).join(',');   // zajęcia komórki - do przesuwania myszą
 
     if (stack) {   // także jedno zajęcie - kwadracik tej samej wielkości (kolumna / wiersz może być szerszy)
@@ -534,6 +544,12 @@ export function fillClasses(container, data, layout, helpers) {
         wrap.append(box);
       }
       td.append(wrap);
+    } else if (excl && list.length > 1) {   // DrawExcludedMany: szara komórka, w każdym wierszu grupy i przedmiot
+      td.classList.add('excl-many');
+      const box = el('div', 'cla');
+      list.forEach(x => box.append(el('div', '', `${x.groups} ${x.sub}`.trim())));
+      td.append(box);
+      td._units = [unit(td, box, list, list.map(sig).sort().join('\n'))];
     } else {
       if (list.length > 1) td.classList.add('multi');
       const box = el('div', 'cla');
@@ -557,7 +573,7 @@ export function fillClasses(container, data, layout, helpers) {
       td.append(box);
       td._units = [unit(td, box, list, list.map(sig).sort().join('\n'))];
     }
-    td.title = list.map(x => [
+    td.title = (excl ? (list.length > 1 ? `Zajęcia wykluczonych (${list.length}):\n\n` : 'Zajęcie wykluczonego:\n') : '') + list.map(x => [
       `${x.subName || x.sub}${x.formName ? ' – ' + x.formName : ''}`,
       x.lecturers && 'Wykładowcy: ' + x.lecturers,
       x.groups && 'Grupy: ' + x.groups,
@@ -566,6 +582,8 @@ export function fillClasses(container, data, layout, helpers) {
       x.fill < 100 && `Wypełnienie: ${x.fill}%`,
     ].filter(Boolean).join('\n')).join('\n\n');
   }
+  // DrawExcludedMark: szary trójkąt w prawym górnym rogu komórki z zajęciami wykluczonych
+  for (const td of container.cells.values()) if (td.classList.contains('excl')) td.append(el('span', 'excl-tri'));
   if (mergeV || mergeH) mergeUnits(container, keys.map(k => container.cells.get(k)).filter(td => td && td._units), stack ? [stackDir] : [mergeV && 'V', mergeH && 'H'].filter(Boolean), prevTd);
   if (container.restoreGroup) container.restoreGroup();
 }

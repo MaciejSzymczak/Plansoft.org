@@ -63,6 +63,15 @@ type
     str_name_lov: TComboBox;
     QParents: TADOQuery;
     QDetails: TADOQuery;
+    SplitterExcl: TSplitter;
+    pExclusions: TPanel;
+    pExclusionsTitle: TPanel;
+    pExclusionsButtons: TPanel;
+    BAddExclusion: TBitBtn;
+    BDelExclusion: TBitBtn;
+    GExclusions: TRxDBGrid;
+    QExclusions: TADOQuery;
+    DSExclusions: TDataSource;
     ttEnabled: TCheckBox;
     BMassImport: TBitBtn;
     EMAIL: TDBEdit;
@@ -111,6 +120,8 @@ type
     procedure SpeedButton2Click(Sender: TObject);
     procedure BMassEditClick(Sender: TObject);
     procedure SpeedButton1Click(Sender: TObject);
+    procedure BAddExclusionClick(Sender: TObject);
+    procedure BDelExclusionClick(Sender: TObject);
   private
     Counter  : Integer;
     priorPos : string;
@@ -142,7 +153,7 @@ var
 
 implementation
 
-uses DM, UUtilityParent, UFMain, AutoCreate, ufLookupWindow,
+uses DM, UUtilities, UUtilityParent, UFMain, AutoCreate, ufLookupWindow,
   UFProgramSettings, UFMassImport, UFSharing, UFExclusiveParent,
   UFMassUpdateSUB;
 
@@ -302,7 +313,26 @@ begin
   End;
   QParents.Open;
 
+  // 2026-12: exclusions (as in FBrowseGROUPS)
+  QExclusions.Close;
+  If Query.IsEmpty Then QExclusions.Parameters.paramByName('ID').value := '-1'
+                   Else QExclusions.Parameters.paramByName('ID').value := NVL(Query.FieldByName('ID').AsString,'-1');
+  QExclusions.Open;
+
   Counter := 1;
+end;
+
+// 2026-12: exclusions of lecturers - the common code in UUtilities (exclusionsAdd / exclusionsRemove)
+procedure TFBrowseLECTURERS.BAddExclusionClick(Sender: TObject);
+begin
+  If Query.IsEmpty Then Exit;
+  if UUtilities.exclusionsAdd('L', Query.FieldByName('ID').AsString) then refreshDetails;
+end;
+
+procedure TFBrowseLECTURERS.BDelExclusionClick(Sender: TObject);
+begin
+  If QExclusions.IsEmpty Then Exit;
+  if UUtilities.exclusionsRemove(QExclusions.FieldByName('res_id').AsString, QExclusions.FieldByName('res_id_excluded').AsString) then refreshDetails;
 end;
 
 
@@ -376,13 +406,15 @@ end;
 procedure TFBrowseLECTURERS.AddParentClick(Sender: TObject);
 begin
   inherited;
- insert_str_elem(true);
+ if UUtilities.warnObsoleteHierarchy then // 2026-12: question Tak / Nie before the old mechanism is used
+   insert_str_elem(true);
 end;
 
 procedure TFBrowseLECTURERS.AddDetailClick(Sender: TObject);
 begin
   inherited;
- insert_str_elem(false);
+ if UUtilities.warnObsoleteHierarchy then // 2026-12: question Tak / Nie before the old mechanism is used
+   insert_str_elem(false);
 end;
 
 procedure TFBrowseLECTURERS.delete_str_elem(parent : boolean);
@@ -468,7 +500,7 @@ begin
   end;
  end;
 
- RightPage.Visible := dmodule.dbgetSystemParam('CHILD_AND_PARENTS_LEC','-') = '+'; //2026-07: hide childs/parents hierarchy tab when planner_utils skips this expansion for lecturers
+ RightPage.Visible := dmodule.dbgetSystemParam('CHILDS_AND_PARENTS_LEC','-') = '+'; //2026-07: hide childs/parents hierarchy tab when planner_utils skips this expansion for lecturers
 
 end;
 

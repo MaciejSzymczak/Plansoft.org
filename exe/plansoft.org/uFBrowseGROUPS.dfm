@@ -775,7 +775,7 @@ inherited FBrowseGROUPS: TFBrowseGROUPS
             TabOrder = 0
             object Splitter2: TSplitter
               Left = 1
-              Top = 186
+              Top = 205
               Width = 335
               Height = 8
               Cursor = crVSplit
@@ -783,7 +783,7 @@ inherited FBrowseGROUPS: TFBrowseGROUPS
             end
             object Splitter3: TSplitter
               Left = 1
-              Top = 393
+              Top = 343
               Width = 335
               Height = 8
               Cursor = crVSplit
@@ -791,9 +791,9 @@ inherited FBrowseGROUPS: TFBrowseGROUPS
             end
             object pparents: TPanel
               Left = 1
-              Top = 25
+              Top = 213
               Width = 335
-              Height = 161
+              Height = 130
               Align = alTop
               Caption = 'pparents'
               TabOrder = 0
@@ -1008,10 +1008,10 @@ inherited FBrowseGROUPS: TFBrowseGROUPS
             end
             object pdetails: TPanel
               Left = 1
-              Top = 194
+              Top = 351
               Width = 335
-              Height = 199
-              Align = alTop
+              Height = 150
+              Align = alClient
               Caption = 'pdetails'
               TabOrder = 1
               object PanelORDERS: TPanel
@@ -1246,10 +1246,10 @@ inherited FBrowseGROUPS: TFBrowseGROUPS
             end
             object Panel2: TPanel
               Left = 1
-              Top = 401
+              Top = 25
               Width = 335
-              Height = 163
-              Align = alClient
+              Height = 180
+              Align = alTop
               Caption = 'pdetails'
               TabOrder = 3
               object Panel6: TPanel

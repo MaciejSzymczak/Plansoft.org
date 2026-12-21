@@ -168,6 +168,15 @@ Var
 
 function getChildsAndParents (KeyValues : string; resultString : string; addKeyValue : boolean; ignoreExclusiveParent : boolean; normalMode : boolean) : string;
 function getExcludedResources (Ids : string; colName : string) : string;
+// 2026-12: exclusions of lecturers ('L'), groups ('G') and rooms / resources ('R') - table EXCLUSIONS, both directions
+// (types 'Pod' / 'Nad', the same flag "show the exclusion" (print_exclusion)), as in FBrowseGROUPS.BitBtn2Click.
+// exclusionsAdd: chooses the resources (only those with permissions, XXX_PLA), asks about printing and about existing
+// common terms; true when something was saved. exclusionsRemove: removes the exclusion in both directions.
+function exclusionsAdd ( resKind : char; resId : string ) : boolean;
+function exclusionsRemove ( resId, excludedId : string ) : boolean;
+// 2026-12: the old mechanism of parent / child resources is obsolete - a question (Tak / Nie) BEFORE it is used;
+// true = the user wants to continue anyway
+function warnObsoleteHierarchy : boolean;
 
 Function GetCLASSESforL  (colname, colname2, condition : String; const postfix : String = ''; const mode : shortstring = 'e' ) : String;
 Function GetCLASSESforG  (colname, colname2, condition : String; const postfix : String = ''; const mode : shortstring = 'e' ) : String;
@@ -197,6 +206,8 @@ function canInsertClass (
              const capacityOverflowKnown : boolean = false
          ) : boolean;
 function planner_utils_insert_classes ( myClass : TClass_; pttCombIds : string; const currentClassId : integer =-1; const skipCanInsertCheck : boolean = false; const knownCapacityOverflow : integer = 0; const capacityOverflowKnown : boolean = false ) : boolean;
+//the text of an application error of the database (raise_application_error) without the code and the call stack
+function oraUserMessage ( const msg, code : string ) : string;
 function deleteClass(Class_ : TClass_; const currentClassId : integer =-1) : Boolean;
 Procedure DeleteOrphanedClasses;
 
@@ -217,7 +228,7 @@ var raiseException : boolean;
 
 implementation
 
-Uses UFProgramSettings, StrUtils;
+Uses UFProgramSettings, StrUtils, Controls, UFLookupWindow, UFFloatingMessage;
 
 function LROR (S : String; WordDelim : Char) : String;
 Var Buffer : Array of String;
@@ -236,6 +247,80 @@ Begin
    result := merge(result,Buffer[t-1],';');
   result :=  merge(result,Buffer[1-1],';');
 End;
+
+// 2026-12: see the declaration
+function exclusionsAdd ( resKind : char; resId : string ) : boolean;
+var keyValues : ShortString;
+    tables, keyField, displayField, whereClause, claTable, claCol : string;
+    print, excludedId, conflicts : string;
+    t, conflictCnt : integer;
+begin
+  result := false;
+  if StrToIntDef(resId, -1) <= 0 then exit;
+  case resKind of
+    'L': begin tables := 'LECTURERS LEC, LEC_PLA'; keyField := 'LEC.ID'; displayField := 'LAST_NAME||'' ''||FIRST_NAME';
+               whereClause := 'LEC_PLA.LEC_ID = LEC.ID AND PLA_ID = '+FMain.getUserOrRoleID; claTable := 'LEC_CLA'; claCol := 'LEC_ID'; end;
+    'G': begin tables := 'GROUPS GRO, GRO_PLA'; keyField := 'GRO.ID'; displayField := 'ABBREVIATION';
+               whereClause := 'GRO_PLA.GRO_ID = GRO.ID AND PLA_ID = '+FMain.getUserOrRoleID; claTable := 'GRO_CLA'; claCol := 'GRO_ID'; end;
+    'R': begin tables := 'ROOMS ROM, ROM_PLA'; keyField := 'ROM.ID'; displayField := 'NAME';
+               whereClause := 'ROM_PLA.ROM_ID = ROM.ID AND PLA_ID = '+FMain.getUserOrRoleID; claTable := 'ROM_CLA'; claCol := 'ROM_ID'; end;
+    else exit;
+  end;
+  keyValues := '';
+  if UFLookupWindow.LookupWindow(True, DModule.ADOConnection, tables, keyField, displayField, 'Nazwa', displayField,
+       whereClause + ' AND '+keyField+' <> '+resId, '', keyValues, '500,100') <> mrOK then exit;
+  if keyValues = '' then exit;
+
+  print := '-';
+  if Question('Czy wykluczenie ma byæ pokazywane na rozk³adzie (siatka, wydruk, WWW, kalendarz ICS)?') = id_yes then print := '+';
+
+  for t := 1 to WordCount(keyValues, [',']) do begin
+    excludedId := ExtractWord(t, keyValues, [',']);
+    if (StrToIntDef(excludedId, -1) <= 0) or (excludedId = resId) then continue;
+
+    // common terms (real classes only, not the AUTO rows of the old parent/child mechanism)
+    conflicts := '';
+    conflictCnt := 0;
+    DModule.OpenSQL(
+      'select to_char(day, ''YYYY-MM-DD'') day, hour from '+claTable+' where '+claCol+' = '+resId+' and no_conflict_flag is null'+
+      ' intersect '+
+      'select to_char(day, ''YYYY-MM-DD'') day, hour from '+claTable+' where '+claCol+' = '+excludedId+' and no_conflict_flag is null order by 1, 2');
+    while not DModule.QWork.Eof do begin
+      if conflictCnt < 100 then conflicts := merge(conflicts, DModule.QWork.Fields[0].AsString+':'+DModule.QWork.Fields[1].AsString, ', ');
+      inc(conflictCnt);
+      DModule.QWork.Next;
+    end;
+    if conflictCnt > 0 then
+      if Question('Istniej¹ terminy ('+IntToStr(conflictCnt)+'), w których oba zasoby maj¹ zajêcia. Rozumiem, ¿e zezwalasz na istniej¹ce konflikty, '+
+                  'lecz nie chcesz pozwoliæ na wyst¹pienie nowych, tak?'+cr+cr+'  Konflikty: ' + conflicts) <> id_yes then continue;
+
+    DModule.SQL('delete from exclusions where (res_id = '+resId+' and res_id_excluded = '+excludedId+') or (res_id = '+excludedId+' and res_id_excluded = '+resId+')');
+    DModule.SQL('insert into exclusions (id, res_id, res_id_excluded, print_exclusion, type) values (main_seq.nextval, '+resId+', '+excludedId+', '''+print+''', ''Pod'')');
+    DModule.SQL('insert into exclusions (id, res_id, res_id_excluded, print_exclusion, type) values (main_seq.nextval, '+excludedId+', '+resId+', '''+print+''', ''Nad'')');
+    result := true;
+  end;
+end;
+
+// 2026-12: see the declaration
+function warnObsoleteHierarchy : boolean;
+begin
+  result := Question(
+    'Zasoby nadrzêdne / podrzêdne to PRZESTARZA£Y mechanizm.'+cr+cr+
+    'Zamiast niego u¿ywaj Wykluczeñ (sekcja "Wykluczenia" powy¿ej):'+cr+
+    's¹ szybsze, baza danych gwarantuje brak konfliktów,'+cr+
+    'a zajêcia wykluczone s¹ widoczne w siatce i na wydrukach.'+cr+cr+
+    'Czy mimo to chcesz kontynuowaæ?') = id_yes;
+end;
+
+// 2026-12: see the declaration
+function exclusionsRemove ( resId, excludedId : string ) : boolean;
+begin
+  result := false;
+  if (StrToIntDef(resId, -1) <= 0) or (StrToIntDef(excludedId, -1) <= 0) then exit;
+  if Question('Czy na pewno chcesz usun¹æ zaznaczone wykluczenie (w obu kierunkach)?') <> id_yes then exit;
+  DModule.SQL('delete from exclusions where (res_id = '+resId+' and res_id_excluded = '+excludedId+') or (res_id = '+excludedId+' and res_id_excluded = '+resId+')');
+  result := true;
+end;
 
 function getExcludedResources (Ids : string; colName : string) : string;
 var resultString : string;
@@ -1626,7 +1711,7 @@ begin
     lmode := nvl(mode, 'e');
     if nvl(condition,'0=0') = '0=0' then begin result := '0=0'; exit; end;
     if lmode = 'e' then begin
-      ChildsAndParents := '('+replace(getChildsAndParents(condition, '', true, false, true),';',',')+')';  //2024.07.25
+      ChildsAndParents := '('+replace(getChildsAndParents(condition, '', true, false, false),';',',')+')';  //2024.07.25 {2026-12: only exclusions with print_exclusion='+', as the grid/WWW/ICS}
       Result := colName+' in (SELECT '+colname2+' FROM LEC_CLA'+postfix+' WHERE is_child=''N'' and LEC_ID in '+ChildsAndParents+')';
     end;
     if lmode = 'a' then
@@ -1640,7 +1725,7 @@ begin
     lmode := nvl(mode, 'e');
     if nvl(condition,'0=0') = '0=0' then begin result := '0=0'; exit; end;
     if lmode = 'e' then begin
-      ChildsAndParents := '('+replace(getChildsAndParents(condition, '', true, false, true),';',',')+')';  //2024.07.25
+      ChildsAndParents := '('+replace(getChildsAndParents(condition, '', true, false, false),';',',')+')';  //2024.07.25 {2026-12: only exclusions with print_exclusion='+', as the grid/WWW/ICS}
       Result := colName+' in (SELECT '+colname2+' FROM GRO_CLA'+postfix+' WHERE is_child=''N'' and GRO_ID in '+ChildsAndParents+')';
     end;
     if lmode = 'a' then
@@ -1656,7 +1741,7 @@ begin
     lmode := nvl(mode, 'e');
     if nvl(condition,'0=0') = '0=0' then begin result := '0=0'; exit; end;
     if lmode = 'e' then begin
-      ChildsAndParents := '('+replace(getChildsAndParents(condition, '', true, false, true),';',',')+')';   //2024.07.25
+      ChildsAndParents := '('+replace(getChildsAndParents(condition, '', true, false, false),';',',')+')';   //2024.07.25 {2026-12: only exclusions with print_exclusion='+', as the grid/WWW/ICS}
       Result := colName+' in (SELECT '+colname2+' FROM ROM_CLA'+postfix+' WHERE is_child=''N'' and ROM_ID in '+ChildsAndParents+')';
                                  //CLASSES.ID in (SELECT CLA_ID FROM ROM_CLA            WHERE ROM_ID =UPPER((select name from org_units where org_units.id = orguni_id)) LIKE UPPER('instytut budow%'))
     end;
@@ -2032,6 +2117,20 @@ begin
   end;
 end;
 
+//the text of an application error of the database (raise_application_error) without the code and the call stack:
+//'ORA-20060: Grupa A jest wykluczona ...'#10'ORA-06512: ...' -> 'Grupa A jest wykluczona ...'
+function oraUserMessage ( const msg, code : string ) : string;
+var p, i : integer;
+begin
+  p := Pos(code, msg);
+  if p = 0 then begin result := msg; exit; end;
+  result := Copy(msg, p + Length(code), MaxInt);
+  if Copy(result, 1, 1) = ':' then Delete(result, 1, 1);
+  for i := 1 to Length(result) do
+    if (result[i] = #10) or (result[i] = #13) then begin result := Copy(result, 1, i - 1); break; end;
+  result := Trim(result);
+end;
+
 function planner_utils_insert_classes ( myClass : TClass_; pttCombIds : string; const currentClassId : integer =-1; const skipCanInsertCheck : boolean = false; const knownCapacityOverflow : integer = 0; const capacityOverflowKnown : boolean = false ) : boolean;
  var  resultMessage   : string;
 begin
@@ -2076,7 +2175,7 @@ begin
       if myClass.sub_id = 0 then parameters.ParamByName('SUBJECT').value := ''
                             else parameters.ParamByName('SUBJECT').value := myClass.sub_id;
       parameters.ParamByName('FORM').value    := myClass.for_id;
-      parameters.ParamByName('OWNER').value   := myClass.owner;
+      parameters.ParamByName('OWNER').value   := Copy(myClass.owner, 1, 255); // as the former string[255] (CLASSES.OWNER: 255)
       parameters.ParamByName('LEC').value     := myClass.calc_lec_ids;
       parameters.ParamByName('GRO').value     := myClass.calc_gro_ids;
       parameters.ParamByName('RES').value     := myClass.calc_rom_ids;
@@ -2112,6 +2211,10 @@ begin
               'Szczegó³y: ' + cr+ e.message)
       else if Pos('ORA-20050', E.Message)<>0 then
         SError('Inny u¿ytkownik w³aœnie modyfikuje dane, spróbuj za chwilê.')
+      else if Pos('ORA-20060', E.Message)<>0 then
+        //trigger GRO_CLA_EXCLUSIONS_T: a class of an excluded group at the same time (e.g. saved meanwhile by another user)
+        SError('Nie mo¿na zapisaæ '+fprogramsettings.profileObjectNameClassgen.text +' - konflikt z wykluczeniem grup:'+cr+cr+
+              oraUserMessage(E.Message, 'ORA-20060'))
       else if Pos('ORA-20000', E.Message)<>0 then
         //show user message only
         SError('Nie mo¿na zapisaæ '+fprogramsettings.profileObjectNameClassgen.text +cr+cr+cr

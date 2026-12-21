@@ -56,8 +56,15 @@ type TClassByChildCache = Class
                                 Class_        : TClass_;
                                 Status        : Integer;
                                 Valid         : Boolean;
+                                // 2026-12: classes of excluded groups (EXCLUSIONS, print_exclusion='+') at this term,
+                                // not classes of the group itself; nil (4 bytes) for almost every cell
+                                Others        : TClassArray;
                                End;
                      dPER_ID : Integer;
+                     // 2026-12: ids of the excluded resources shown in the grid of this resource ('id1,id2'), '' = none
+                     dExclIds : String;
+                     // 2026-12: the type of the resource of the cache ('L', 'G', 'R' - ccLoadPeriod pres_type)
+                     dResType : String;
                      dchildId : String;
                      d_SQL : String;
                      dHighData : integer;
@@ -70,10 +77,18 @@ type TClassByChildCache = Class
                       //Procedure Add(TS : TTimeStamp; Zajecia: Integer; Var Status : Integer; Var Class_ : TClass_);
                       Procedure ccLoadPeriod(PER_ID : Integer; childId : String; _SQL : String; pres_type: string);
                       Procedure ccGetClass(TS : TTimeStamp; Zajecia: Integer; childId : String; Var Status : Integer; Var Class_ : TClass_; ClassBy : TClassBy);
+                      Procedure ccLoadExcluded(aDateFrom, aDateTo : String; aHour : Integer);
+                      Procedure ccCellResult(t, h : Integer; Var Status : Integer; Var Class_ : TClass_);
                      public
                       Procedure ResetByCLA_ID(CLA_ID : Integer; pday : ttimestamp; phour : integer);
                       Procedure ResetByDay(TS : TTimeStamp; Zajecia: Integer);
                    End;
+
+// 2026-12 (exclusions of groups): set by every TClassByChildCache.ccGetClass - read them right after GetClass
+//   gCellExcluded - the returned class (ClassFound) is a class of an excluded group, not of the group itself
+//   gCellClasses  - Status = ClassMulti: the classes of the excluded groups at the term
+var gCellExcluded : Boolean = false;
+    gCellClasses  : TClassArray;
 
 type TClassByLecturerCaches
                            = class
@@ -1778,14 +1793,21 @@ End;
 
 
 Procedure TClassByChildCache.ResetByCLA_ID(CLA_ID : Integer; pday : ttimestamp; phour : integer);
-Var t, t2 : Integer;
+Var t, t2, k : Integer;
 Begin
  For t := 0 To Count-1 Do
-   For t2 := 1 To MaxHours Do
+   For t2 := 1 To MaxHours Do Begin
     If (Classes[t][t2].Class_.ID = CLA_ID) and (Classes[t][t2].Class_.hour =phour) and (Classes[t][t2].Class_.day.Date=pday.Date) Then
       Begin
        Classes[t][t2].Valid := False; Exit;
       End;
+    // 2026-12: a class of an excluded group
+    For k := 0 To High(Classes[t][t2].Others) Do
+      If (Classes[t][t2].Others[k].ID = CLA_ID) and (Classes[t][t2].Others[k].hour =phour) and (Classes[t][t2].Others[k].day.Date=pday.Date) Then
+        Begin
+         Classes[t][t2].Valid := False; Exit;
+        End;
+   End;
 
  dResetByCLA_IDDone:='Y';
 End;
@@ -1818,6 +1840,78 @@ Begin
   ClassError   : Result := ClassError;
  Else Result := ClassError;
  End
+End;
+
+// 2026-12 (exclusions of lecturers / groups / rooms): the classes of the excluded resources (dExclIds) in the period (aHour = -1) or at one
+// hour of the days aDateFrom..aDateTo (SQL date expressions) into Others of the cells. A separate query after the
+// classes of the group itself: the classes of the group are read exactly as before. Without the AUTO rows of the old
+// parent/child mechanism (NO_CONFLICT_FLAG = '+') and without classes which belong to the group itself too.
+Procedure TClassByChildCache.ccLoadExcluded(aDateFrom, aDateTo : String; aHour : Integer);
+Var fields : TClassFields;
+    X, Y, t, n : Integer;
+    ownId, claTable, claCol : String;
+Begin
+ If dExclIds = '' Then Exit;
+ ownId := ExtractWord(1, dchildId, [';']);
+ If StrToIntDef(ownId, -1) = -1 Then Exit;
+ If dResType = 'L' Then Begin claTable := 'LEC_CLA'; claCol := 'LEC_ID'; End
+ Else If dResType = 'R' Then Begin claTable := 'ROM_CLA'; claCol := 'ROM_ID'; End
+ Else Begin claTable := 'GRO_CLA'; claCol := 'GRO_ID'; End;
+ With DModule Do Begin
+  QWork.Close;
+  QWork.CursorLocation := clUseClient;
+  try
+   OPENSQL(
+    'SELECT CLA.*, '+
+    '       SUB.abbreviation SUB_abbreviation,SUB.NAME SUB_NAME,SUB.COLOUR SUB_COLOUR,FRM.COLOUR FOR_COLOUR, OWNER.COLOUR OWNER_COLOUR, CREATOR.COLOUR CREATOR_COLOUR, CLA.COLOUR CLASS_COLOUR, CLA.DESC1, CLA.DESC2, CLA.DESC3, CLA.DESC4,'+
+    '       FRM.abbreviation FOR_abbreviation,FRM.NAME FOR_NAME,FRM.KIND FOR_KIND '+
+    'FROM CLASSES CLA, '+
+    '     subjects SUB, '+
+    '     FORMS FRM, '+
+    '     PLANNERS OWNER, '+
+    '     PLANNERS CREATOR '+
+    'WHERE SUB.ID (+)= CLA.SUB_ID AND OWNER.NAME (+)= CLA.OWNER AND CREATOR.NAME (+)= CLA.CREATED_BY AND CLA.FOR_ID = FRM.ID AND '+
+    '      CLA.DAY BETWEEN '+aDateFrom+' AND '+aDateTo+' AND '+
+    iif(aHour > 0, 'CLA.HOUR = '+IntToStr(aHour)+' AND ', '')+
+    '      CLA.ID IN (SELECT CLA_ID FROM '+claTable+' WHERE '+claCol+' IN ('+dExclIds+') AND NO_CONFLICT_FLAG IS NULL) AND '+
+    '      CLA.ID NOT IN (SELECT CLA_ID FROM '+claTable+' WHERE '+claCol+' = '+ownId+') '+
+    'ORDER BY CLA.DAY, CLA.HOUR, CLA.CALC_GROUPS');
+   fields := QWorkClassFields(Dmodule.QWork);
+   While Not QWork.EOF Do Begin
+    X := DateTimeToTimeStamp(fields.DAY.AsDateTime).Date;
+    Y := fields.HOUR.AsInteger;
+    t := X - FirstDay;
+    If (t >= 0) and (t <= High(Classes)) and (Y >= 1) and (Y <= MaxHours) Then Begin
+      n := Length(Classes[t][Y].Others);
+      SetLength(Classes[t][Y].Others, n + 1);
+      Classes[t][Y].Others[n] := FieldsToClass(fields);
+    End;
+    QWork.Next;
+   End;
+  finally
+   QWork.Close;
+   QWork.CursorLocation := clUseServer;
+  end;
+ End;
+End;
+
+// 2026-12 (exclusions of groups): the result for a cell - a class of the group itself always wins (as before);
+// otherwise one class of an excluded group = ClassFound (a normal, editable class), more = ClassMulti
+Procedure TClassByChildCache.ccCellResult(t, h : Integer; Var Status : Integer; Var Class_ : TClass_);
+Begin
+ Status := Classes[t][h].Status;
+ Class_ := Classes[t][h].Class_;
+ gCellExcluded := false;
+ gCellClasses  := nil;
+ If (Status = ClassNotFound) and (Length(Classes[t][h].Others) > 0) Then Begin
+   Class_ := Classes[t][h].Others[0];
+   gCellExcluded := true;
+   If Length(Classes[t][h].Others) = 1 Then Status := ClassFound
+   Else Begin
+     Status := ClassMulti;
+     gCellClasses := Classes[t][h].Others;
+   End;
+ End;
 End;
 
 Procedure TClassByChildCache.ccGetClass(ts : TTimeStamp; Zajecia: Integer; childId : String; Var Status : Integer; Var Class_ : TClass_; ClassBy : TClassBy);
@@ -1872,8 +1966,7 @@ Begin
  d_GetClassByDone := 'Y';
 
  If Classes[t1][Zajecia].Valid Then Begin
-   Status := Classes[t1][Zajecia].Status;
-   Class_ := Classes[t1][Zajecia].Class_;
+   ccCellResult(t1, Zajecia, Status, Class_);
    Exit;
  End;
 
@@ -1889,6 +1982,7 @@ Begin
      if (L1 <= high(Classes)) and (Zajecia <= maxHours) then begin // do not perform operation out of the cache buffer
        Classes[L1][Zajecia].Valid  := True;
        Classes[L1][Zajecia].Status := ClassNotFound;
+       Classes[L1][Zajecia].Others := nil;
      end;
    End;
 
@@ -1909,10 +2003,11 @@ Begin
   End;
   End;
 
+ ccLoadExcluded(DAY1, DAY2, Zajecia); // 2026-12: the classes of the excluded groups at this hour (nothing without exclusions)
+
  t1 := TS.Date - FirstDay;
  If Classes[t1][Zajecia].Valid Then Begin
-     Status := Classes[t1][Zajecia].Status;
-     Class_ := Classes[t1][Zajecia].Class_;
+     ccCellResult(t1, Zajecia, Status, Class_);
      Exit;
  End;
  SError('Sytuacja niemo¿liwa! Zajecia='+IntToStr(Zajecia)+' TS.Date='+DateTimeToStr(TimeStampToDateTime(TS)));
@@ -1922,6 +2017,23 @@ End;
 {********* MAIN PART  ******************* ********** ************************}
 {****************************************************************************}
 
+
+// 2026-12: the resources (lecturers / groups / rooms) excluded with the resource and shown in its grid (EXCLUSIONS, print_exclusion='+') as 'id1,id2';
+// '' when none or when the table EXCLUSIONS is not installed
+function printedExclusions(groId : String) : String;
+begin
+  result := '';
+  if StrToIntDef(groId, -1) = -1 then exit;
+  try
+    DModule.OpenSQL('select res_id_excluded from exclusions where res_id = '+groId+' and print_exclusion = ''+'' order by 1');
+    while not DModule.QWork.Eof do begin
+      result := merge(result, DModule.QWork.Fields[0].AsString, ',');
+      DModule.QWork.Next;
+    end;
+  except
+    result := '';
+  end;
+end;
 
 procedure TClassByLecturerCaches.init;
 begin
@@ -1971,6 +2083,7 @@ begin
  end;
 
  Data[position - 1].Cache := TClassByChildCache.create;
+ Data[position - 1].Cache.dExclIds := printedExclusions(childId); // 2026-12
  Data[position - 1].Cache.ccLoadPeriod(PER_ID,  childId, 'SELECT CLA_ID FROM LEC_CLA WHERE LEC_ID in ','L');
  Data[position - 1].childId := childId;
  Data[position - 1].Cache.ccGetClass(TS,Zajecia,childId,Status,Class_,DBGetClassByLecturer);
@@ -2047,6 +2160,7 @@ begin
 
    dGeneralDebug := 'TClassByGroupCaches.GetClass '+inttostr(position)+' PER_ID='+inttostr(PER_ID)+' conPeriod.Text='+fmain.conPeriod.Text;
    Data[position - 1].GCache := TClassByChildCache.create;
+   Data[position - 1].GCache.dExclIds := printedExclusions(childId);
    Data[position - 1].GCache.ccLoadPeriod(PER_ID,  childId, 'SELECT CLA_ID FROM GRO_CLA WHERE GRO_ID in ','G');
    Data[position - 1].childId := childId;
    Data[position - 1].GCache.ccGetClass(TS,Zajecia,childId,Status,Class_,DBGetClassByGroup);
@@ -2118,6 +2232,7 @@ begin
  end;
 
    Data[position - 1].Cache := TClassByChildCache.create;
+   Data[position - 1].Cache.dExclIds := printedExclusions(childId); // 2026-12
    Data[position - 1].Cache.ccLoadPeriod(PER_ID,  childId, 'SELECT CLA_ID FROM ROM_CLA WHERE ROM_ID in ','R');
    Data[position - 1].childId := childId;
    Data[position - 1].Cache.ccGetClass(TS,Zajecia,childId,Status,Class_,DBGetClassByRoom);
@@ -2617,6 +2732,7 @@ begin
    //DModule.RefreshLookupEdit(Self, TControl(Sender).Name,sql_LECNAME,'LECTURERS','');
    ClassByLecturerCaches.reset(StringToInt(conPeriod.Text), bool_NOTreloadFromDatbase);
    BuildCalendar('L');
+   if TabViewType.TabIndex = 0 then refreshPanels; // 2026-12: the object of the active tab changed (double click / Rotuj / list organizer / choice) - Podsumowanie godzin must follow it (BuildCalendar suppresses its requery, as for a tab switch)
   End;
   ShowAllAnyL.Visible       := ShowFreeTermsL.Checked;
 end;
@@ -2630,6 +2746,7 @@ begin
    //DModule.RefreshLookupEdit(Self, TControl(Sender).Name,'NAME||''(''||abbreviation||'')''','GROUPS','');
    ClassByGroupCaches.reset(StringToInt(conPeriod.Text), bool_NOTreloadFromDatbase);
    BuildCalendar('G');
+   if TabViewType.TabIndex = 1 then refreshPanels; // 2026-12: the object of the active tab changed (double click / Rotuj / list organizer / choice) - Podsumowanie godzin must follow it (BuildCalendar suppresses its requery, as for a tab switch)
   End;
   ShowAllAnyG.Visible       := ShowFreeTermsG.Checked;
 
@@ -2644,6 +2761,7 @@ begin
    //DModule.RefreshLookupEdit(Self, TControl(Sender).Name,sql_ROMNAME,'ROOMS','');
    ClassByRoomCaches.reset(StringToInt(conPeriod.Text),  bool_NOTreloadFromDatbase);
    BuildCalendar('R');
+   if TabViewType.TabIndex = 2 then refreshPanels; // 2026-12: the object of the active tab changed (double click / Rotuj / list organizer / choice) - Podsumowanie godzin must follow it (BuildCalendar suppresses its requery, as for a tab switch)
   End;
   ShowAllAnyResCat0.Visible       := ShowFreeTermsR.Checked;
 
@@ -2741,6 +2859,8 @@ End;
 procedure TFMain.GridDrawCell(Sender: TObject; ACol, ARow: Integer;
   Rect: TRect; State: TGridDrawState);
 	Var Class_ : TClass_;
+    cellExcluded : Boolean;     // 2026-12: the class is a class of an excluded group (see gCellExcluded)
+    cellClasses  : TClassArray; // 2026-12: Status = ClassMulti - the classes of the excluded groups
 	fontHeightInPixels : integer;
 	code               : shortString;
     originalRect : trect;
@@ -2869,6 +2989,34 @@ procedure TFMain.GridDrawCell(Sender: TObject; ACol, ARow: Integer;
 	 grid.Canvas.LineTo(Rect.Right,Rect.Bottom);
 	 grid.Canvas.MoveTo(Rect.Right,Rect.Top);
 	 grid.Canvas.LineTo(Rect.Left,Rect.Bottom);
+	End;
+
+	// 2026-12 (exclusions of groups): the mark of a class of an excluded group - a grey triangle in the upper right corner
+	Procedure DrawExcludedMark(R : TRect);
+	Begin
+	 grid.Canvas.Pen.Color   := clGray;
+	 grid.Canvas.Brush.Color := clGray;
+	 grid.Canvas.Brush.Style := bsSolid;
+	 grid.Canvas.Polygon([Point(R.Right-9, R.Top), Point(R.Right-1, R.Top), Point(R.Right-1, R.Top+8)]);
+	End;
+
+	// 2026-12 (exclusions of groups): classes of several excluded groups at the term - grey cell, one line per class
+	// (groups and subject); a class is edited after choosing it from a list (double click / edit)
+	Procedure DrawExcludedMany(R : TRect; const list : TClassArray);
+	Var k, h, y : Integer;
+	Begin
+	 grid.Canvas.Brush.Color := $00E0E0E0;
+	 grid.Canvas.Brush.Style := bsSolid;
+	 grid.Canvas.FillRect(R);
+	 grid.Canvas.Font.Color := clBlack;
+	 h := grid.Canvas.TextHeight('X');
+	 y := R.Top + 1;
+	 For k := 0 To High(list) Do Begin
+	   If y >= R.Bottom Then Break;
+	   grid.Canvas.TextRect(R, R.Left + 2, y, list[k].calc_groups + ' ' + list[k].sub_abbreviation);
+	   y := y + h;
+	 End;
+	 DrawExcludedMark(R);
 	End;
 
 	Procedure DrawReservation(Rez : String; Var Rect : TRect);
@@ -3424,13 +3572,23 @@ begin
      Begin
       setCellText(ACol, ARow, ''); //2026-11: no text unless Generic draws one (see "Ukryj takie same opisy")
       If TabViewType.TabIndex<4 Then BusyClasses;
+      cellExcluded := false;
+      cellClasses  := nil;
 
       Case TabViewType.TabIndex Of
-       0: Begin ClassByLecturerCaches.LGetClass(TS, Zajecia, iif(AObjectId = -1, ConLecturer.Text, intToStr(AObjectId)), Status, Class_); drawReservationsCalendar; End;
-       1: Begin ClassByGroupCaches.GetClass   (TS, Zajecia, iif(AObjectId = -1, ExtractWord(1,ConGroup.Text   ,[';']), intToStr(AObjectId)), Status, Class_); drawReservationsCalendar;
+       0: Begin ClassByLecturerCaches.LGetClass(TS, Zajecia, iif(AObjectId = -1, ConLecturer.Text, intToStr(AObjectId)), Status, Class_);
+                cellExcluded := gCellExcluded; cellClasses := gCellClasses; // 2026-12
+                drawReservationsCalendar; End;
+       1: Begin ClassByGroupCaches.GetClass   (TS, Zajecia, iif(AObjectId = -1, ExtractWord(1,ConGroup.Text   ,[';']), intToStr(AObjectId)), Status, Class_);
+                cellExcluded := gCellExcluded; cellClasses := gCellClasses; // before anything else reads a cache
+                drawReservationsCalendar;
           End;
-       2: Begin ClassByRoomCaches.GetClass    (TS, Zajecia, iif(AObjectId = -1, ExtractWord(1,conResCat0.Text ,[';']), intToStr(AObjectId)), Status, Class_); drawReservationsCalendar; End;
-       3: Begin ClassByResCat1Caches.GetClass (TS, Zajecia, iif(AObjectId = -1, ExtractWord(1,CONResCat1.Text ,[';']), intToStr(AObjectId)), Status, Class_); drawReservationsCalendar; End;
+       2: Begin ClassByRoomCaches.GetClass    (TS, Zajecia, iif(AObjectId = -1, ExtractWord(1,conResCat0.Text ,[';']), intToStr(AObjectId)), Status, Class_);
+                cellExcluded := gCellExcluded; cellClasses := gCellClasses; // 2026-12
+                drawReservationsCalendar; End;
+       3: Begin ClassByResCat1Caches.GetClass (TS, Zajecia, iif(AObjectId = -1, ExtractWord(1,CONResCat1.Text ,[';']), intToStr(AObjectId)), Status, Class_);
+                cellExcluded := gCellExcluded; cellClasses := gCellClasses; // 2026-12
+                drawReservationsCalendar; End;
        4: drawReservationsCalendar;
        5: DrawSubjectMulti;
       End;
@@ -3439,8 +3597,9 @@ begin
       Then
       Case Status Of
        ClassNotFound : Begin End;
-       ClassFound    : DrawRect;
+       ClassFound    : Begin DrawRect; If cellExcluded Then DrawExcludedMark(originalRect); End;
        ClassError    : DrawError(Rect);
+       ClassMulti    : DrawExcludedMany(originalRect, cellClasses);
       End;
      End;
    End;
@@ -4093,6 +4252,31 @@ var drawDone : boolean;
        , 1 );
     End;
 
+    // 2026-12 (exclusions): a cell with classes of several excluded resources - the balloon lists all the classes
+    Procedure DrawMultiP(const list : TClassArray);
+     var k : integer;
+         s : string;
+    Begin
+       drawDone := true;
+       StatusBar.Panels[1].Text := '';
+       StatusBar.Panels[2].Text := '';
+       StatusBar.Panels[3].Text := '';
+       StatusBar.Panels[4].Text := 'Zajêcia wykluczonych zasobów: '+IntToStr(Length(list));
+       StatusBar.Panels[5].Text := '';
+       StatusBar.Panels[6].Text := '';
+       s := '';
+       for k := 0 to High(list) do begin
+         if s <> '' then s := s + cr + '--------------' + cr;
+         s := s + list[k].SUB_NAME + ' (' + list[k].FOR_NAME + ')' + cr +
+              fprogramsettings.profileObjectNameLs.text+':  ' + LecToNames(list[k].calc_lec_ids) + cr +
+              fprogramsettings.profileObjectNameGs.text+':  ' + list[k].CALC_GROUPS + cr +
+              dmodule.pResCatName0+':  ' + ucommon.getResourcesByType(dmodule.pResCatId0, list[k].CALC_RESCAT_IDS, list[k].CALC_ROOMS) + cr +
+              'W³aœciciel:  ' + list[k].Owner;
+       end;
+       if Length(s) > 900 then s := Copy(s, 1, 900) + cr + '...';
+       drawFreeText(CenterString('Zajêcia wykluczonych zasobów ('+IntToStr(Length(list))+') - dwuklik: wybór do edycji', 97), s);
+    End;
+
     Procedure ClearPanel;
     Begin
       HideBaloonHint;
@@ -4107,13 +4291,16 @@ var drawDone : boolean;
 
   Var Class_ : TClass_;
       Status : Integer;
+      panelClasses : TClassArray; // 2026-12: Status = ClassMulti - the classes of the excluded resources
  Procedure LecturerPanel;
  Begin
    ClassByLecturerCaches.LGetClass(TS, Zajecia, iif(AObjectId = -1, ConLecturer.Text, intToStr(AObjectId)), Status, Class_);
+   panelClasses := gCellClasses; // 2026-12: before anything else reads a cache
    Case Status Of
     ClassNotFound : ClearPanel;
     ClassFound    : DrawP(Class_);
     ClassError    : ClearPanel;
+    ClassMulti    : DrawMultiP(panelClasses);
    End;
    //StatusBar1.Panels[0].Text := inttostr(ts.Date)+' '+ inttostr(zajecia) ;
  End;
@@ -4121,30 +4308,36 @@ var drawDone : boolean;
  Procedure GroupPanel;
  Begin
    ClassByGroupCaches.GetClass(TS, Zajecia, iif(AObjectId = -1, ConGroup.Text, intToStr(AObjectId)), Status, Class_);
+   panelClasses := gCellClasses; // 2026-12: before anything else reads a cache
    Case Status Of
     ClassNotFound : ClearPanel;
     ClassFound    : DrawP(Class_);
     ClassError    : ClearPanel;
+    ClassMulti    : DrawMultiP(panelClasses);
    End;
  End;
 
  Procedure RoomPanel;
  Begin
    ClassByRoomCaches.GetClass(TS, Zajecia, iif(AObjectId = -1, conResCat0.Text, intToStr(AObjectId)), Status, Class_);
+   panelClasses := gCellClasses; // 2026-12: before anything else reads a cache
    Case Status Of
     ClassNotFound : ClearPanel;
     ClassFound    : DrawP(Class_);
     ClassError    : ClearPanel;
+    ClassMulti    : DrawMultiP(panelClasses);
    End;
  End;
 
  Procedure ResPanel;
  Begin
    ClassByResCat1Caches.GetClass(TS, Zajecia, iif(AObjectId = -1, CONResCat1.Text, intToStr(AObjectId)), Status, Class_);
+   panelClasses := gCellClasses; // 2026-12: before anything else reads a cache
    Case Status Of
     ClassNotFound : ClearPanel;
     ClassFound    : DrawP(Class_);
     ClassError    : ClearPanel;
+    ClassMulti    : DrawMultiP(panelClasses);
    End;
  End;
 
@@ -4266,6 +4459,7 @@ procedure TFMain.BDeleteClassClick(Sender: TObject);
 Var xp, yp  : Integer;
     Class_ : TClass_;
     Status : Integer;
+    multiSkipped : Integer; // 2026-12: cells with classes of several excluded groups - not deleted
     pId : String;
     cntTotal, cntCurrent : integer;
     weekSyncing, syncAborted : boolean; // synchronizacja tygodni (zob. insertClasses)
@@ -4330,6 +4524,7 @@ begin
    autoSaverWasEnabled := weekSyncBatchBegin;
    try
    FProgress.ShowInfo('Usuwanie zajêæ');
+   multiSkipped := 0;
    cntTotal :=  (Selection.Bottom-Selection.Top+1)*(Selection.Right-Selection.Left+1);;
    cntCurrent := 0;
    For xp:=Selection.Left To Selection.Right Do
@@ -4348,6 +4543,7 @@ begin
                                     else deleteWithSiblings(Class_);
          end;
          ClassError    : deleteWithSiblings(Class_);
+         ClassMulti    : inc(multiSkipped);
         End;
        End;
        cntCurrent := cntCurrent + 1;
@@ -4355,6 +4551,9 @@ begin
        Fprogress.Refresh;
     End;
    FProgress.Hide;
+   if multiSkipped > 0 then
+     Info('Nie usuniêto '+IntToStr(multiSkipped)+' komórek z zajêciami kilku grup wykluczonych.'+cr+
+          'Kliknij dwukrotnie tak¹ komórkê, wybierz zajêcia z listy i usuñ je w oknie edycji lub w ich rozk³adzie.');
    finally
      weekSyncBatchEnd(autoSaverWasEnabled);
    end;
@@ -4478,6 +4677,7 @@ begin
   dPER_ID := PER_ID;
   dchildId := childId;
   d_SQL := _SQL;
+  dResType := pres_type;
 
   With DModule Do Begin
    Dmodule.SingleValue(CustomdateRange('SELECT TO_CHAR(DATE_FROM,''YYYY/MM/DD''),TO_CHAR(DATE_TO,''YYYY/MM/DD''), date_to-date_from, DATE_FROM, HOURS_PER_DAY FROM PERIODS WHERE ID='+IntToStr(PER_ID)));
@@ -4541,6 +4741,8 @@ begin
     QWork.CursorLocation := clUseServer;
   end;
   End;
+
+  ccLoadExcluded(DateFrom, DateTo, -1); // 2026-12: the classes of the excluded groups (nothing without exclusions)
 
   dHighData := high(Classes);
   dInitDone := 'Y';
@@ -5877,18 +6079,41 @@ end;
 
 procedure TFMain.BEditClassClick(Sender: TObject);
  Var Class_ : TClass_;
+     cellStatus  : Integer;
+     cellClasses : TClassArray;
+
+ // 2026-12 (exclusions of groups): a cell with classes of several excluded groups - choose one class
+ function pickExcludedClass : integer;
+ var ids : string;
+     k   : integer;
+     kv  : ShortString;
+ begin
+   result := -1;
+   ids := '';
+   for k := 0 to High(cellClasses) do ids := merge(ids, IntToStr(cellClasses[k].id), ',');
+   if ids = '' then exit;
+   kv := '';
+   if UFLookupWindow.LookupWindow(False, DModule.ADOConnection, 'CLASSES CLA, SUBJECTS SUB, FORMS FRM', 'CLA.ID',
+        'CLA.CALC_GROUPS, SUB.NAME, FRM.ABBREVIATION, CLA.CALC_LECTURERS, CLA.CALC_ROOMS',
+        'Grupy,Przedmiot,Forma,Wyk³adowcy,Sale', 'CLA.CALC_GROUPS',
+        'SUB.ID (+)= CLA.SUB_ID AND FRM.ID = CLA.FOR_ID AND CLA.ID IN ('+ids+')', '', kv, '150,250,60,200,150') = mrOK then
+     result := StrToIntDef(kv, -1);
+ end;
 begin
  ftoolwindow.Hide;
  fcellLayout.Hide;
  If TabViewType.TabIndex = 4 Then Begin InvertReservations; Exit; End;
  If TabViewType.TabIndex = 5 Then Exit; // Przedmiot is a read-only view - a cell can hold several classes, no single-class action applies
 
- If GetClassByRowCol(Grid.Col, Grid.Row, Class_) = ClassFound Then Begin
+ cellStatus  := GetClassByRowCol(Grid.Col, Grid.Row, Class_);
+ cellClasses := gCellClasses;
+ If (cellStatus = ClassFound) or (cellStatus = ClassMulti) Then Begin
    askWeekSyncOnceADay;
-   if Class_.owner ='AUTO' then begin
+   if (cellStatus = ClassMulti) or (Class_.owner ='AUTO') then begin
       FMain.set_tmp_selected_dates;
       classForEdition := -1;
-      showClasses(false,true, false);
+      if cellStatus = ClassMulti then classForEdition := pickExcludedClass
+                                 else showClasses(false,true, false);
       if (classForEdition <> -1) then begin
         convertGrid.ColRowToDate(AObjectId, TS,Zajecia,Grid.Selection.Left,Grid.Selection.Top);
 
@@ -5960,7 +6185,7 @@ Var Class_ : TClass_;
 begin
   If TabViewType.TabIndex = 4 Then begin InvertReservations; exit; end;
   If TabViewType.TabIndex = 5 Then begin ShowSubjectCellNavigation; exit; end;
-  If GetClassByRowCol(Grid.Col, Grid.Row, Class_) = ClassFound
+  If GetClassByRowCol(Grid.Col, Grid.Row, Class_) in [ClassFound, ClassMulti] // 2026-12: ClassMulti - choose from a list
       Then bEditClassClick(nil)
       Else if canInsert then Fmain.AddClassToGrid(gFirstResourceFlag);
 end;
@@ -7223,6 +7448,15 @@ function TFMain.modifyClass;
         exit;
       End;
     end;
+
+	  // 2026-12 (exclusions): a class of an excluded resource (shown in the column of a resource it does not belong to)
+	  // can be moved / copied in its column only - replacing the group of the column would not change anything
+	  if (TabViewType.TabIndex <= 3) and (srcWeekObjectId <> -1) and (dstWeekObjectId <> -1) and (srcWeekObjectId <> dstWeekObjectId)
+	     and (Pos(';'+IntToStr(srcWeekObjectId)+';', ';'+iif(TabViewType.TabIndex = 0, oldClass.calc_lec_ids,
+	                                                   iif(TabViewType.TabIndex = 1, oldClass.calc_gro_ids, oldClass.calc_rom_ids))+';') = 0) then begin
+	    SError('To s¹ zajêcia wykluczonego zasobu - mo¿na je przesun¹æ lub skopiowaæ tylko w tej samej kolumnie.');
+	    exit;
+	  end;
 
 	  succesFlag := false;
 	  case operation of
@@ -8843,6 +9077,7 @@ begin
    conResCat1_value.Text:= FChange(conResCat1.text, sql_ResCat1DESC);
    ClassByResCat1Caches.reset(StringToInt(conPeriod.Text), bool_NOTreloadFromDatbase);
    BuildCalendar('R');
+   if TabViewType.TabIndex = 3 then refreshPanels; // 2026-12: the object of the active tab changed (double click / Rotuj / list organizer / choice) - Podsumowanie godzin must follow it (BuildCalendar suppresses its requery, as for a tab switch)
   End;
   ShowAllAnyResCat1.Visible := ShowFreeTermsResCat1.Checked;
 end;
@@ -10241,9 +10476,9 @@ begin
             TabViewType.TabIndex := StrToInt(resourceType);
 
             Case TabViewType.TabIndex of
-             0: conlecturer.Text := getChildsAndParents(resourceId, '', true, false, true);
-             1: congroup.Text := getChildsAndParents(resourceId, '', true, false, true);
-             2: conResCat0.Text := getChildsAndParents(resourceId, '', true, false, true);
+             0: conlecturer.Text := getChildsAndParents(resourceId, '', true, false, false); {2026-12: only exclusions with print_exclusion='+', as the grid/WWW/ICS}
+             1: congroup.Text := getChildsAndParents(resourceId, '', true, false, false); {2026-12: only exclusions with print_exclusion='+', as the grid/WWW/ICS}
+             2: conResCat0.Text := getChildsAndParents(resourceId, '', true, false, false); {2026-12: only exclusions with print_exclusion='+', as the grid/WWW/ICS}
             End;
 
             tv.Visible := true;

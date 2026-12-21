@@ -185,7 +185,7 @@ async function resolveObjects(req, res, s, type) {
   if (!o || !['L', 'G', 'S'].includes(type)) return send(res, 404, { error: 'Nieznany typ obiektu.' });
   const body = await readJson(req);
   let ids = [...new Set((body.ids || []).map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 500);
-  if (body.related && ids.length) ids = await addClasses.withChildsAndParents(s, ids);
+  if (body.related && ids.length) ids = await addClasses.withChildsAndParents(s, ids, true);   // 2026-12: jak FListOrganizer
   if (!ids.length) return send(res, 200, { items: [], skipped: 0 });
   const binds = { pla: plaId(s) };
   const list = ids.map((id, i) => { binds['i' + i] = id; return ':i' + i; }).join(',');
@@ -265,20 +265,44 @@ async function classes(req, res, s, url) {
     console.error(new Date().toISOString(), 'insert_dependency_classes', e.message);   // zajęcia i tak się wczytają
   }
 
-  const rows = await db.query(s.pool, `
+  const query = (objClause, objExpr, binds) => db.query(s.pool, `
     select cla.id, to_char(cla.day, 'YYYY-MM-DD') day, cla.hour, cla.fill,
            sub.abbreviation sub_abbreviation, sub.name sub_name, frm.abbreviation for_abbreviation, frm.name for_name, frm.kind for_kind,
            cla.calc_lecturers, cla.calc_groups, cla.calc_rooms, cla.calc_lec_ids, cla.calc_gro_ids, cla.calc_rom_ids, cla.calc_rescat_ids,
            cla.desc1, cla.desc2, cla.desc3, cla.desc4, cla.owner, cla.created_by, cla.sub_id, cla.for_id,
            sub.colour sub_colour, frm.colour for_colour, cla.colour class_colour, owner.colour owner_colour, creator.colour creator_colour,
-           ${p.objExpr} obj_id
+           ${objExpr} obj_id
       from classes cla, subjects sub, forms frm, periods per, planners owner, planners creator
      where sub.id(+) = cla.sub_id and frm.id = cla.for_id
        and owner.name(+) = cla.owner and creator.name(+) = cla.created_by
        and per.id = :per and per.id in (select per_id from per_pla where pla_id = :pla)
        and cla.day between per.date_from and per.date_to
-       and ${p.objClause}
-     order by cla.day, cla.hour`, p.binds);
+       and ${objClause}
+     order by cla.day, cla.hour`, binds);
+  const rows = await query(p.objClause, p.objExpr, p.binds);
+
+  // 2026-12 wykluczenia (jak ccLoadExcluded w UFMain.pas): zajęcia obiektów wykluczonych z wybranymi, tylko wykluczenia
+  // z "pokaż" (print_exclusion = '+'); exclFor = wybrane obiekty, w których rozkładzie zajęcie się pokazuje.
+  // Zajęcie, w którym wybrany obiekt sam uczestniczy, jest już w rows - nie jest dokładane drugi raz.
+  if (resType && p.link.table) {
+    const ob = Object.fromEntries(Object.entries(p.binds).filter(([k]) => /^o\d+$/.test(k)));
+    const pairs = await db.query(s.pool, `
+      select res_id, res_id_excluded from exclusions where print_exclusion = '+' and res_id in (${p.idList})`, ob);
+    const exclIds = [...new Set(pairs.map(r => r.RES_ID_EXCLUDED))];
+    if (exclIds.length) {
+      const b = { per: p.binds.per, pla: p.binds.pla };
+      const list = exclIds.slice(0, 500).map((id, i) => { b['x' + i] = id; return ':x' + i; }).join(',');
+      const own = new Set(rows.map(r => r.ID));
+      const idsCol = { L: 'CALC_LEC_IDS', G: 'CALC_GRO_IDS', S: 'CALC_ROM_IDS' }[url.searchParams.get('type')];
+      for (const r of await query(`cla.id in (select cla_id from ${p.link.table} where ${p.link.col} in (${list}) and no_conflict_flag is null)`, 'null', b)) {
+        if (own.has(r.ID)) continue;
+        const ids = new Set(String(r[idsCol] || '').split(';').map(Number));
+        r.EXCL_FOR = [...new Set(pairs.filter(x => ids.has(x.RES_ID_EXCLUDED)).map(x => x.RES_ID))];
+        rows.push(r);
+      }
+      rows.sort((a, b2) => (a.DAY < b2.DAY ? -1 : a.DAY > b2.DAY ? 1 : a.HOUR - b2.HOUR));
+    }
+  }
 
   const [lecturers, groups, rooms] = await Promise.all([
     colourMap(s.pool, 'lecturers', `upper(last_name||' '||first_name)`, splitIds(rows.map(r => r.CALC_LEC_IDS)), `trim(title||' '||last_name||' '||first_name)`),
@@ -289,6 +313,7 @@ async function classes(req, res, s, url) {
     lecturers, groups, rooms,
     classes: rows.map(r => ({
       id: r.ID, day: r.DAY, hour: r.HOUR, fill: r.FILL ?? 100, objId: r.OBJ_ID, subId: r.SUB_ID, forId: r.FOR_ID,
+      ...(r.EXCL_FOR ? { exclFor: r.EXCL_FOR.map(String) } : {}),
       sub: r.SUB_ABBREVIATION || '', subName: r.SUB_NAME || '',
       form: r.FOR_ABBREVIATION || '', formName: r.FOR_NAME || '', formKind: r.FOR_KIND || '',
       lecturers: r.CALC_LECTURERS || '', groups: r.CALC_GROUPS || '', rooms: r.CALC_ROOMS || '',

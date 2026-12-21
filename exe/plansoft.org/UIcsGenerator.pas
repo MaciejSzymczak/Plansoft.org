@@ -485,7 +485,10 @@ end;
                 classbuffer.init;
                 recreateCalendar( presourceList.Items[resIndex] + ' ' + presourceName );
 
-                ChildsAndParents := getChildsAndParents (inttostr(integer( presourceList.Items.Objects[resIndex])), '', true, true, true);
+                // 2026-12: the same resources as on the WWW timetable (UFWWWGenerator tcurrentChartClasses.init): exclusive parents
+                // too and only the exclusions with print_exclusion='+' (it was: true, true, true - no exclusive parents, all
+                // exclusions). Duplicates (a class of a parent also written to the child) are skipped by cclassbuffer.bflush.
+                ChildsAndParents := getChildsAndParents (inttostr(integer( presourceList.Items.Objects[resIndex])), '', true, false, false {= UFWWWGenerator printMode, always false});
                 for x := 1 To WordCount(ChildsAndParents,[';']) do begin
                   currentResource := ExtractWord(x, ChildsAndParents, [';']);
 
@@ -533,8 +536,8 @@ end;
                            sub_id             := fieldbyname('sub_id').asinteger;
                            for_id             := fieldbyname('for_id').asinteger;
                            for_kind           := fieldbyname('for_kind').asString;
-                           sub_abbreviation   := fieldbyname('sub_abbreviation').asString;
-                           sub_name           := fieldbyname('sub_name').asString;
+                           sub_abbreviation   := Copy(fieldbyname('sub_abbreviation').asString, 1, 30);
+                           sub_name           := Copy(fieldbyname('sub_name').asString, 1, 100);
                            sub_colour         := fieldbyname('sub_colour').asinteger;
                            for_colour         := fieldbyname('for_colour').asinteger;
                            owner_colour       := fieldbyname('owner_colour').asinteger;

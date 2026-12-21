@@ -632,7 +632,7 @@ begin
         2: presId := Nvl(fmain.conResCat0.Text,'-1');
         3: presId := Nvl(fmain.ConResCat1.Text,'-1');
       end;
-    ChildsAndParents := '('+replace(getChildsAndParents(presId, '', true, false, true),';',',')+')';   //2024.07.25
+    ChildsAndParents := '('+replace(getChildsAndParents(presId, '', true, false, false),';',',')+')';   //2024.07.25 {2026-12: only exclusions with print_exclusion='+', as the grid/WWW/ICS}
 
 
     if QueryCOUNTER.Active then
@@ -1170,7 +1170,7 @@ begin
        end;
     1: begin
          fmain.TabViewType.TabIndex := 0;
-         fmain.conlecturer.Text := uutilities.getChildsAndParents(resourceId, '', true, false, true);
+         fmain.conlecturer.Text := uutilities.getChildsAndParents(resourceId, '', true, false, false); {2026-12: only exclusions with print_exclusion='+', as the grid/WWW/ICS}
        end;
     2: FMain.OpenFGrouping('L',resourceId);
   end;
@@ -1185,7 +1185,7 @@ begin
     0: GROUPSShowModalAsSingleRecord(aedit,resourceId);
     1: begin
          fmain.TabViewType.TabIndex := 1;
-         fmain.congroup.Text := uutilities.getChildsAndParents(resourceId, '', true, false, true);
+         fmain.congroup.Text := uutilities.getChildsAndParents(resourceId, '', true, false, false); {2026-12: only exclusions with print_exclusion='+', as the grid/WWW/ICS}
        end;
     2: FMain.OpenFGrouping('G',resourceId);
   end;
@@ -1200,7 +1200,7 @@ begin
     0: ROOMSShowModalAsSingleRecord(aedit,resourceId);
     1: begin
        FMain.TabViewType.TabIndex := 2;
-       FMain.conResCat0.Text := uutilities.getChildsAndParents(resourceId, '', true, false, true);
+       FMain.conResCat0.Text := uutilities.getChildsAndParents(resourceId, '', true, false, false); {2026-12: only exclusions with print_exclusion='+', as the grid/WWW/ICS}
        end;
     2: FMain.OpenFGrouping('R',resourceId);
   end;

@@ -561,7 +561,7 @@ function loadClasses() {
     state.classData = rows.classes ? rows : { classes: [], lecturers: {}, groups: {}, rooms: {} };
     paintClasses();
     if (state.legend && legendTab() === 'spl') splPanel.refresh();   // Plan studiów: zaplanowane godziny po każdej zmianie
-    const n = state.classData.classes.length;
+    const n = state.classData.classes.filter(c => !c.exclFor).length;   // bez zajęć wykluczonych (2026-12)
     count.textContent = ids ? `${n} ${plural(n, 'zajęcie', 'zajęcia', 'zajęć')}` : '';
   }, 50);
   if (state.legend) refreshLegendTab();

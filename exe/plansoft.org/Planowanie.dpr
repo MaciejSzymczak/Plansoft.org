@@ -117,7 +117,9 @@ uses
   FVersions in 'FVersions.pas' {FVersion},
   UFCustomConnectionString in 'UFCustomConnectionString.pas' {FCustomConnectionString},
   UFDBSpace in 'UFDBSpace.pas' {FDBSpace},
-  UFWeekVisibility in 'UFWeekVisibility.pas' {FWeekVisibility};
+  UFWeekVisibility in 'UFWeekVisibility.pas' {FWeekVisibility},
+  UFHideRows in 'UFHideRows.pas' {FHideRows},
+  UFWaitingTasks in 'UFWaitingTasks.pas' {FWaitingTasks};
 
 {$R *.RES}
 
@@ -213,6 +215,7 @@ begin
   Application.CreateForm(TFVersion, FVersion);
   Application.CreateForm(TFCustomConnectionString, FCustomConnectionString);
   Application.CreateForm(TFWeekVisibility, FWeekVisibility);
+  Application.CreateForm(TFHideRows, FHideRows);
   //Application.CreateForm(TFCharASCI, FCharASCI);
   FExp := nil;
   FImp := nil;

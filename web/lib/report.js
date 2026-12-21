@@ -107,7 +107,7 @@ async function periodClause(s, perId, binds) {
 // zajęcia wykładowców / grup / zasobów wraz z nadrzędnymi, podrzędnymi i wykluczeniami (GetCLASSESforL, tryb 'e')
 async function resourceClause(s, table, col, list, colName) {
   if (!list.length) return '0=0';
-  const all = await withChildsAndParents(s, list);
+  const all = await withChildsAndParents(s, list, true);   // 2026-12: tylko wykluczenia z "pokaż", jak siatka
   return `${colName} in (select cla_id from ${table} where is_child = 'N' and ${col} in (${all.map(Number).join(',')}))`;
 }
 

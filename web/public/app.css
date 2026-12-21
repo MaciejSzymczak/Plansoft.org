@@ -820,3 +820,9 @@ dialog.spl-schedule { width: min(720px, calc(100vw - 32px)); }
 .spl-sch-row .field { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .spl-sch-terms { overflow: auto; max-height: 45vh; border-top: 1px solid var(--border); }
 .chips.disabled { pointer-events: none; opacity: .75; }
+
+/* --- wykluczenia (2026-12, DrawExcludedMark / DrawExcludedMany w UFMain.pas): zajęcia obiektów wykluczonych --- */
+.excl-tri { position: absolute; right: 0; top: 0; width: 0; height: 0; border-style: solid; border-width: 0 8px 8px 0;
+  border-color: transparent #808080 transparent transparent; pointer-events: none; z-index: 3; }
+table.semester td.cell.busy.excl-many { background: #e0e0e0; color: #000; }
+table.semester td.cell.busy.excl-many .cla div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

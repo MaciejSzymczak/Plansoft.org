@@ -47,6 +47,15 @@ Begin
      if EndPos = 0 then EndPos := Pos('.',ErrorMessage);
      ErrorMessage :=    Copy(ErrorMessage, StartPos, EndPos-StartPos);
    end;
+   //exclusions of groups (trigger GRO_CLA_EXCLUSIONS_T) and a term being modified by another user: the text only
+   StartPos := Pos('ORA-20060',ErrorMessage);
+   if StartPos = 0 then StartPos := Pos('ORA-20050',ErrorMessage);
+   if StartPos > 0 then begin
+     ErrorMessage := Copy(ErrorMessage, StartPos + 11, MaxInt);
+     EndPos := Pos(#10, ErrorMessage);
+     if EndPos > 0 then ErrorMessage := Copy(ErrorMessage, 1, EndPos - 1);
+     ErrorMessage := Trim(ErrorMessage);
+   end;
 
    Error.Lines.Add(ErrorMessage);
    fileName.Caption := GetFileNameWithExtension(B,'');

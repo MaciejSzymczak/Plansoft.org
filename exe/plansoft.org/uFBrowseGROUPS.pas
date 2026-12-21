@@ -198,7 +198,7 @@ var
 implementation
 
 
-uses DM, UUtilityParent, UFMain, UFLookupWindow, autocreate,
+uses DM, UUtilities, UUtilityParent, UFMain, UFLookupWindow, autocreate,
   UFProgramSettings, UFMassImport, UFSharing, UFExclusiveParent,
   UFGraphviz, UProgress, UFFloatingMessage;
 
@@ -504,12 +504,14 @@ end;
 
 procedure TFBrowseGROUPS.AddParentClick(Sender: TObject);
 begin
- insert_str_elem(true);
+ if UUtilities.warnObsoleteHierarchy then // 2026-12: question Tak / Nie before the old mechanism is used
+   insert_str_elem(true);
 end;
 
 procedure TFBrowseGROUPS.AddDetailClick(Sender: TObject);
 begin
- insert_str_elem(false);
+ if UUtilities.warnObsoleteHierarchy then // 2026-12: question Tak / Nie before the old mechanism is used
+   insert_str_elem(false);
 end;
 
 procedure TFBrowseGROUPS.delete_str_elem(parent : boolean);

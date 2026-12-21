@@ -9,8 +9,9 @@ const { searchFilter } = require('./search');
 const ENTITIES = {
   L: {
     table: 'lecturers', title: 'Wykładowcy', one: 'wykładowca', search: 'LECTURERS',
-    pla: 'lec_pla', plaCol: 'lec_id', plaSeq: 'lecpla_seq', resType: 'LEC', depType: 'L',
-    hierarchyParam: 'CHILD_AND_PARENTS_LEC',
+    pla: 'lec_pla', plaCol: 'lec_id', plaSeq: 'lecpla_seq', resType: 'LEC', depType: 'L', exclusions: true,
+    // zakładka zależności tylko przy włączonej hierarchii (Ustawienia globalne; jak RightPage.Visible w Delphi)
+    hierarchyParam: 'CHILDS_AND_PARENTS_LEC', hierarchyDefault: '-',
     order: { default: 'lecturers.last_name, lecturers.first_name' },
     name: `trim(lecturers.title||' '||lecturers.last_name||' '||lecturers.first_name)`,
     fields: [
@@ -32,7 +33,8 @@ const ENTITIES = {
   },
   G: {
     table: 'groups', title: 'Grupy', one: 'grupa', search: 'GROUPS',
-    pla: 'gro_pla', plaCol: 'gro_id', plaSeq: 'gropla_seq', resType: 'GRO', depType: 'G',
+    pla: 'gro_pla', plaCol: 'gro_id', plaSeq: 'gropla_seq', resType: 'GRO', depType: 'G', exclusions: true,
+    hierarchyParam: 'CHILDS_AND_PARENTS_GRO', hierarchyDefault: '+',
     order: { default: 'nvl(groups.abbreviation, groups.name)' },
     name: 'nvl(groups.abbreviation, groups.name)',
     filter: { name: 'GROUP_TYPE', label: 'Typ grupy', lookup: 'GROUP_TYPE' },
@@ -53,7 +55,8 @@ const ENTITIES = {
   },
   S: {
     table: 'rooms', title: 'Zasoby', one: 'zasób', search: 'ROOMS',
-    pla: 'rom_pla', plaCol: 'rom_id', plaSeq: 'rompla_seq', resType: 'ROM', depType: 'R',
+    pla: 'rom_pla', plaCol: 'rom_id', plaSeq: 'rompla_seq', resType: 'ROM', depType: 'R', exclusions: true,
+    hierarchyParam: 'CHILDS_AND_PARENTS_ROM', hierarchyDefault: '-',
     order: { default: 'rooms.name' },
     name: `trim(rooms.name||' '||substr(rooms.attribs_01,1,55))`,
     filter: { name: 'RESCAT_ID', label: 'Kategoria', lookup: 'RESCAT' },
@@ -530,6 +533,80 @@ async function removeHierarchy(s, e, id, strId) {
   });
 }
 
+// --- wykluczenia wykładowców / grup / zasobów (zakładka "Wykluczenia" w TFBrowseGROUPS, od 2026-12 też LECTURERS i ROOMS) ---
+// Wykluczone obiekty nie mogą mieć zajęć w tym samym czasie (sprawdzanie konfliktów: addClasses.withChildsAndParents,
+// zajętość: busy.js, w bazie: triggery GRO_CLA_ / LEC_CLA_ / ROM_CLA_EXCLUSIONS_T). Wykluczenie jest zapisywane w obu
+// kierunkach: res_id -> res_id_excluded (typ 'Pod') i odwrotnie ('Nad'), z tą samą flagą "drukuj na rozkładzie"
+// (print_exclusion) - jak UUtilities.exclusionsAdd / exclusionsRemove. Identyfikatory wszystkich typów pochodzą z main_seq.
+
+// tabela przypisań zasobu do zajęć: lec_cla / gro_cla / rom_cla (kolumna jak w XXX_PLA)
+const claTable = e => e.pla.replace(/_pla$/, '_cla');
+
+async function exclusions(s, e, id) {
+  await getRecord(s, e, id);
+  const rows = await db.query(s.pool, `
+    select x.res_id_excluded id, ${e.name} name, x.print_exclusion
+      from exclusions x, ${e.table}
+     where ${e.table}.id = x.res_id_excluded and x.res_id = :id
+     order by 2`, { id });
+  return rows.map(r => ({ id: r.ID, name: r.NAME, print: r.PRINT_EXCLUSION === '+' }));
+}
+
+// body: { ids, print, confirm }. Bez confirm: wspólne terminy zajęć -> { status: 'conflicts', ... } (jak pytanie w Delphi:
+// istniejące konflikty zostają, nowe nie będą dopuszczone)
+async function addExclusions(s, e, id, body) {
+  const cur = await getRecord(s, e, id);
+  if (cur.readOnly) throw httpError(403, 'Masz dostęp do tego rekordu tylko do odczytu.');
+  const ids = [...new Set((body.ids || []).map(Number).filter(n => Number.isInteger(n) && n > 0 && n !== id))];
+  if (!ids.length) throw httpError(400, 'Wybierz obiekty do wykluczenia.');
+  // tylko obiekty z uprawnieniami (w Delphi lista wyboru: XXX_PLA)
+  const binds = { pla: plaId(s) };
+  const allowed = await db.query(s.pool, `
+    select ${e.table}.id, ${e.name} name from ${e.table}
+     where ${e.table}.id in (${ids.map((v, i) => { binds['g' + i] = v; return ':g' + i; }).join(',')})
+       and ${e.table}.id in (select ${e.plaCol} from ${e.pla} where pla_id = :pla)`, binds);
+  if (allowed.length !== ids.length) throw httpError(403, 'Nie masz uprawnień do wszystkich wybranych obiektów.');
+  const print = body.print ? '+' : '-';
+  const cla = claTable(e);
+
+  if (!body.confirm) {
+    const conflicts = [];
+    for (const g of allowed) {
+      const terms = await db.query(s.pool, `
+        select to_char(day, 'yyyy-mm-dd') day, hour from (
+          select day, hour from ${cla} where ${e.plaCol} = :a and no_conflict_flag is null
+          intersect
+          select day, hour from ${cla} where ${e.plaCol} = :b and no_conflict_flag is null)
+         order by 1, 2`, { a: id, b: g.ID });
+      if (terms.length) conflicts.push({ name: g.NAME, count: terms.length, terms: terms.slice(0, 100).map(t => `${t.DAY}:${t.HOUR}`) });
+    }
+    if (conflicts.length) return { status: 'conflicts', conflicts };
+  }
+
+  await db.transaction(s.pool, async conn => {
+    for (const g of allowed) {
+      for (const [a, b, type] of [[id, g.ID, 'Pod'], [g.ID, id, 'Nad']]) {
+        await conn.execute('delete from exclusions where res_id = :a and res_id_excluded = :b', { a, b });
+        await conn.execute(`
+          insert into exclusions (id, res_id, res_id_excluded, print_exclusion, type)
+          values (main_seq.nextval, :a, :b, :p, :t)`, { a, b, p: print, t: type });
+      }
+    }
+  });
+  return { status: 'added', count: allowed.length };
+}
+
+async function removeExclusion(s, e, id, otherId) {
+  const cur = await getRecord(s, e, id);
+  if (cur.readOnly) throw httpError(403, 'Masz dostęp do tego rekordu tylko do odczytu.');
+  await db.transaction(s.pool, async conn => {
+    const r = await conn.execute(`
+      delete from exclusions where (res_id = :a and res_id_excluded = :b) or (res_id = :b2 and res_id_excluded = :a2)`,
+      { a: id, b: otherId, a2: id, b2: otherId });
+    if (!r.rowsAffected) throw httpError(404, 'Nie znaleziono wykluczenia.');
+  });
+}
+
 // --- typowa siatka godzinowa: usuwa wszystkie godziny i wstawia nowe (dmodule.generateGrid) -----------
 async function generateGrid(s, body) {
   const flags = await plannerFlags(s);
@@ -562,12 +639,13 @@ async function generateGrid(s, body) {
 async function meta(s, e, type) {
   const flags = await plannerFlags(s);
   const lengths = await columnLengths(s, e.table);
-  const hierarchyOn = e.noHierarchy ? false : e.hierarchyParam ? (await systemParam(s, e.hierarchyParam, '-')) === '+' : true;
+  const hierarchyOn = e.noHierarchy ? false : e.hierarchyParam ? (await systemParam(s, e.hierarchyParam, e.hierarchyDefault || '-')) === '+' : true;
   const fieldLabel = c => (e.fields.find(f => f.name === c) || {}).label || ((e.extra || {})[c] || {}).label || COMMON_LABELS[c] || c;
   return {
     type, title: e.title, one: e.one,
     canInsert: !flags.integrated, canDelete: !flags.integrated,
     hierarchy: hierarchyOn ? HIERARCHY_KINDS.map(([code, name]) => ({ code, name })) : null,
+    exclusions: !!e.exclusions,
     filter: e.filter ? { name: e.filter.name, label: e.filter.label, lookup: e.filter.lookup } : null,
     toggle: e.toggle ? { label: e.toggle.label } : null,
     hasOrg: !!orgCol(e), admin: flags.admin,
@@ -590,7 +668,7 @@ async function lookup(s, name, url) {
 // --- routing /api/browse/... ---------------------------------------------------------------
 
 async function handle(req, res, s, url, readJson, send) {
-  const m = url.pathname.match(/^\/api\/(?:browse\/(L|G|S|SUB|FOR|PER|GRID)(?:\/(meta|generate|\d+)(?:\/(hierarchy)(?:\/(\d+))?)?)?|lookup\/([A-Z_]+))$/);
+  const m = url.pathname.match(/^\/api\/(?:browse\/(L|G|S|SUB|FOR|PER|GRID)(?:\/(meta|generate|\d+)(?:\/(hierarchy|exclusions)(?:\/(\d+))?)?)?|lookup\/([A-Z_]+))$/);
   if (!m) return false;
   const [, type, idOrMeta, sub, strId, lookupName] = m;
   try {
@@ -605,6 +683,10 @@ async function handle(req, res, s, url, readJson, send) {
     else if (id && !sub && M === 'GET') send(res, 200, await getRecord(s, e, id));
     else if (id && !sub && M === 'PUT') send(res, 200, await update(s, e, id, (await readJson(req)).values));
     else if (id && !sub && M === 'DELETE') { await remove(s, e, id); send(res, 200, { ok: true }); }
+    else if (sub === 'exclusions' && !e.exclusions) send(res, 404, { error: 'Wykluczenia są dostępne tylko dla wykładowców, grup i zasobów.' });
+    else if (id && sub === 'exclusions' && !strId && M === 'GET') send(res, 200, await exclusions(s, e, id));
+    else if (id && sub === 'exclusions' && !strId && M === 'POST') send(res, 200, await addExclusions(s, e, id, await readJson(req)));
+    else if (id && sub === 'exclusions' && strId && M === 'DELETE') { await removeExclusion(s, e, id, Number(strId)); send(res, 200, { ok: true }); }
     else if (id && sub && !strId && M === 'GET') send(res, 200, await hierarchy(s, e, id, url.searchParams.get('kind')));
     else if (id && sub && !strId && M === 'POST') send(res, 200, await addHierarchy(s, e, id, await readJson(req)));
     else if (id && sub && strId && M === 'DELETE') { await removeHierarchy(s, e, id, Number(strId)); send(res, 200, { ok: true }); }
