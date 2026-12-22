@@ -251,7 +251,7 @@ function planHtml(ctx, weeks, wi) {
       <div class="who">${who}: <b>${esc(obj.name)}</b></div></div>
       <div class="meta">${nav}<span class="badge">Tydzień ${week.no}</span><br>${esc(ctx.periodName)}</div></div>
       ${t}
-      <div class="foot"><span>Data aktualizacji: ${new Date().toLocaleString('pl-PL')}</span><span>Dokument utworzony w programie <a href="http://www.plansoft.org">Plansoft.org</a></span></div></div>`;
+      <div class="foot"><span>Data aktualizacji: ${new Date().toLocaleString('pl-PL')}</span><span>Dokument utworzony w programie <a href="https://www.plansoft.org">Plansoft.org</a></span></div></div>`;
   });
   return `<!DOCTYPE html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plan zajęć - ${esc(objects.map(o => o.name).join(', '))} - ${ddmmyyyy(week.monday)} - ${ddmmyyyy(week.monday + 6 * 864e5)}</title>

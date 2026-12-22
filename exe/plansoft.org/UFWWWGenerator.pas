@@ -179,7 +179,7 @@ var
   // (FMain.commandLineWwwGenerator) zakoñczy siê b³êdem. Tylko przypisanie tekstu - nie spowalnia generowania.
   wwwDiagStep : string = '';
 
-// zajêcia okresu dla zasobu - razem z zajêciami obiektów nadrzêdnych i podrzêdnych, z uwzglêdnieniem wykluczeñ
+// zajêcia okresu dla zasobu - razem z zajêciami obiektów nadrzêdnych i podrzêdnych, z uwzglêdnieniem zale¿noœci
 // (getChildsAndParents); wspólne dla wydruku semestralnego i planu tygodniowego (UFWeeklySchoolPlan)
 type TclassList =
             Record
@@ -2375,7 +2375,7 @@ begin
  If Assigned(Footer) Then WriteLn(F, sFooter);
  if (notes_after) then WriteLn(F, notesAfterText);
  if addCreationDate=0 then writeLn(f,'<FONT style="font-size:10px;">'+'Data aktualizacji: '+DateTimeToStr(Now())+'</FONT>');
- writeLn(f,'<hr/><FONT style="font-size:10px;">'+'Dokument zosta³ utworzony za pomoc¹ programu <a href="http://www.plansoft.org">Plansoft.org</a></FONT>');
+ writeLn(f,'<hr/><FONT style="font-size:10px;">'+'Dokument zosta³ utworzony za pomoc¹ programu <a href="https://www.plansoft.org">Plansoft.org</a></FONT>');
 
  WriteLn(f, '</BODY></HTML>');
 

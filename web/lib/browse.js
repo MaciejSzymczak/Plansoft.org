@@ -643,7 +643,7 @@ async function removeHierarchy(s, e, id, strId) {
   });
 }
 
-// --- wykluczenia wykładowców / grup / zasobów (zakładka "Wykluczenia" w TFBrowseGROUPS, od 2026-12 też LECTURERS i ROOMS) ---
+// --- zależności (EXCLUSIONS) wykładowców / grup / zasobów (sekcja "Zależności" w TFBrowseGROUPS, od 2026-12 też LECTURERS i ROOMS) ---
 // Wykluczone obiekty nie mogą mieć zajęć w tym samym czasie (sprawdzanie konfliktów: addClasses.withChildsAndParents,
 // zajętość: busy.js, w bazie: triggery GRO_CLA_ / LEC_CLA_ / ROM_CLA_EXCLUSIONS_T). Wykluczenie jest zapisywane w obu
 // kierunkach: res_id -> res_id_excluded (typ 'Pod') i odwrotnie ('Nad'), z tą samą flagą "drukuj na rozkładzie"
@@ -668,7 +668,7 @@ async function addExclusions(s, e, id, body) {
   const cur = await getRecord(s, e, id);
   if (cur.readOnly) throw httpError(403, 'Masz dostęp do tego rekordu tylko do odczytu.');
   const ids = [...new Set((body.ids || []).map(Number).filter(n => Number.isInteger(n) && n > 0 && n !== id))];
-  if (!ids.length) throw httpError(400, 'Wybierz obiekty do wykluczenia.');
+  if (!ids.length) throw httpError(400, 'Wybierz obiekty zależne.');
   // tylko obiekty z uprawnieniami (w Delphi lista wyboru: XXX_PLA)
   const binds = { pla: plaId(s) };
   const allowed = await db.query(s.pool, `
@@ -713,7 +713,7 @@ async function removeExclusion(s, e, id, otherId) {
     const r = await conn.execute(`
       delete from exclusions where (res_id = :a and res_id_excluded = :b) or (res_id = :b2 and res_id_excluded = :a2)`,
       { a: id, b: otherId, a2: id, b2: otherId });
-    if (!r.rowsAffected) throw httpError(404, 'Nie znaleziono wykluczenia.');
+    if (!r.rowsAffected) throw httpError(404, 'Nie znaleziono zależności.');
   });
 }
 
@@ -860,7 +860,7 @@ async function handle(req, res, s, url, readJson, send) {
     else if (id && !sub && M === 'GET') send(res, 200, await getRecord(s, e, id));
     else if (id && !sub && M === 'PUT') send(res, 200, await update(s, e, id, (await readJson(req)).values));
     else if (id && !sub && M === 'DELETE') { await remove(s, e, id); send(res, 200, { ok: true }); }
-    else if (sub === 'exclusions' && !e.exclusions) send(res, 404, { error: 'Wykluczenia są dostępne tylko dla wykładowców, grup i zasobów.' });
+    else if (sub === 'exclusions' && !e.exclusions) send(res, 404, { error: 'Zależności są dostępne tylko dla wykładowców, grup i zasobów.' });
     else if (id && sub === 'exclusions' && !strId && M === 'GET') send(res, 200, await exclusions(s, e, id));
     else if (id && sub === 'exclusions' && !strId && M === 'POST') send(res, 200, await addExclusions(s, e, id, await readJson(req)));
     else if (id && sub === 'exclusions' && strId && M === 'DELETE') { await removeExclusion(s, e, id, Number(strId)); send(res, 200, { ok: true }); }

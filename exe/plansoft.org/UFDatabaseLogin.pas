@@ -439,12 +439,12 @@ end;
 
 procedure TFDatabaseLogin.Label4Click(Sender: TObject);
 begin
-  webBrowser('http://www.plansoft.org/index.php/dokumentacja-2/');
+  webBrowser('https://www.plansoft.org/index.php/dokumentacja-2/');
 end;
 
 procedure TFDatabaseLogin.Label5Click(Sender: TObject);
 begin
-  webBrowser('http://www.plansoft.org');
+  webBrowser('https://www.plansoft.org');
 end;
 
 procedure TFDatabaseLogin.Label6Click(Sender: TObject);

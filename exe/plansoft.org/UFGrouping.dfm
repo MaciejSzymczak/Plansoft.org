@@ -1903,8 +1903,9 @@ inherited FGrouping: TFGrouping
       '     , nvl(g.name, g.abbreviation) group_name'
       
         '     , (SELECT LISTAGG(gg.abbreviation, '#39'; '#39') WITHIN GROUP (ORDE' +
-        'R BY gg.abbreviation) FROM str_elems se, groups gg WHERE se.pare' +
-        'nt_id = gg.id and se.child_id = g.id) parent_group'
+        'R BY gg.abbreviation) FROM exclusions e, groups gg WHERE e.res_i' +
+        'd = g.id and e.type = '#39'Nad'#39' and gg.id = e.res_id_excluded) pa' +
+        'rent_group'
       
         '     , (count(1) over (partition by cla_id order by cla_id)) gco' +
         'unt'

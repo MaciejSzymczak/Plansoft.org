@@ -243,7 +243,7 @@ function writeError(e) {
   if (e.errorNum === 1) return httpError(409, 'Nie można zapisać zajęcia ze względu na konflikt (w międzyczasie ktoś mógł zaplanować zajęcia w tym terminie).\n\nSzczegóły: ' + msg.split('\n')[0]);
   if (/ORA-20050/.test(msg)) return httpError(409, 'Inny użytkownik właśnie modyfikuje dane, spróbuj za chwilę.');
   // trigger GRO_CLA_EXCLUSIONS_T: a class of an excluded group at the same time (e.g. saved meanwhile by another user)
-  if (/ORA-20060/.test(msg)) return httpError(409, 'Nie można zapisać zajęcia - konflikt z wykluczeniem grup:\n' + (msg.match(/ORA-20060: ([^\n]*)/) || [])[1]);
+  if (/ORA-20060/.test(msg)) return httpError(409, 'Nie można zapisać zajęcia - konflikt z zależnością:\n' + (msg.match(/ORA-20060: ([^\n]*)/) || [])[1]);
   if (/ORA-20000/.test(msg)) return httpError(400, 'Nie można zapisać zajęcia:\n' + msg.split('\n')[0].replace(/^ORA-20000: /, ''));
   return httpError(500, 'Nie można zapisać zajęcia ze względu na nieoczekiwany błąd w bazie danych:\n' + msg.split('\n')[0]);
 }

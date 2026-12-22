@@ -39,11 +39,13 @@ const SQL_G_AGGR = `
    where g.id = c.gro_id and g.orguni_id = gou.id(+) and l.lookup_type(+) = 'GROUP_TYPE' and l.code(+) = g.group_type
      and c.is_child = 'N' and %conl and %cong and %conr
    group by cla_id`;
+// 2026-12: parent_group - grupy nadrzędne z zależności (EXCLUSIONS, typ 'Nad': res_id_excluded jest nadrzędna dla res_id),
+// jak sqlGroups_no_aggr w UFGrouping.dfm (wcześniej stary mechanizm str_elems)
 const SQL_G_LINES = `
   select cla_id id, to_number(number_of_peoples) nop, substr(meaning, 1, 50) group_type_dsp, gou.name orguni
        , nvl(g.name, g.abbreviation) group_name
-       , (select listagg(gg.abbreviation, '; ') within group (order by gg.abbreviation) from str_elems se, groups gg
-           where se.parent_id = gg.id and se.child_id = g.id) parent_group
+       , (select listagg(gg.abbreviation, '; ') within group (order by gg.abbreviation) from exclusions e, groups gg
+           where e.res_id = g.id and e.type = 'Nad' and gg.id = e.res_id_excluded) parent_group
        , (count(1) over (partition by cla_id order by cla_id)) gcount, g.integration_id
     from groups g, gro_cla c, org_units gou, lookups l
    where g.id = c.gro_id and g.orguni_id = gou.id(+) and l.lookup_type(+) = 'GROUP_TYPE' and l.code(+) = g.group_type and c.is_child = 'N'`;

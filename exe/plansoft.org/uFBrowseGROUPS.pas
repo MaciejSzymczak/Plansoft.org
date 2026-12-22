@@ -164,7 +164,7 @@ type
     procedure GParentsCellClick(Column: TColumn);
     procedure BitBtn4Click(Sender: TObject);
     procedure BitBtn2Click(Sender: TObject);
-    procedure GExclusionsCellClick(Column: TColumn);
+    procedure GExclusionsDblClick(Sender: TObject);
   private
     Counter  : Integer;
     priorPos : String;
@@ -853,10 +853,10 @@ begin
   If LookupWindow(True, DModule.ADOConnection, 'GROUPS GRO, GRO_PLA','GRO.ID','abbreviation','Nazwa','abbreviation','GRO_PLA.GRO_ID = GRO.ID AND PLA_ID = '+FMain.getUserOrRoleID,'',KeyValues,'500,100') = mrOK Then Begin
 
    print_exclusion := '-';
-   if (question('Czy wykluczona grupa ma byæ drukowana na rozk³adzie?') = id_yes) then  print_exclusion := '+';
+   if (question('Czy zale¿na grupa ma byæ drukowana na rozk³adzie?') = id_yes) then  print_exclusion := '+';
 
 
-   FProgress.ShowInfo('Dodawanie wykluczenia grup');
+   FProgress.ShowInfo('Dodawanie zale¿noœci grup');
    maxt := wordCount(KeyValues, [',']);
    for t := 1 to maxt do begin
      FProgress.ProgressBar.Position :=  round(t *  FProgress.ProgressBar.Max / maxT);
@@ -931,11 +931,11 @@ begin
   end;
 end;
 
-procedure TFBrowseGROUPS.GExclusionsCellClick(Column: TColumn);
+// 2026-12: the fields of the dependency; "Poka¿ zale¿noœæ" can be changed (it was: a click - the id copied to the clipboard)
+procedure TFBrowseGROUPS.GExclusionsDblClick(Sender: TObject);
 begin
-   text := GExclusions.DataSource.DataSet.Fields[0].AsString;
-   CopyToClipboard(text);
-   FFloatingMessage.showModal('Skopiowano do schowka:' +cr+ text);
+  If QExclusions.IsEmpty Then Exit;
+  if UUtilities.exclusionShow(QExclusions.FieldByName('id').AsString, not IsRecordReadOnly) then refreshDetails;
 end;
 
 end.

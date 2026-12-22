@@ -103,8 +103,8 @@ compound trigger
           group_name(g_rows(i).gro_id, v_g);
           group_name(v_conflict_gro, v_e);
           term_text(g_rows(i).day, g_rows(i).hour, v_time);
-          raise_application_error(-20060, 'Wykluczeni wykładowcy (' || v_g || ', ' || v_e
-            || ') nie mogą mieć zajęć w tym samym czasie (' || v_time || ').');
+          raise_application_error(-20060, 'Wykładowcy ' || v_g || ' i ' || v_e || ' są od siebie zależni'
+            || ' - nie mogą mieć zajęć w tym samym czasie (' || v_time || ').');
         exception
           when no_data_found then null;
         end;

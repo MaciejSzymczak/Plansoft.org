@@ -26,7 +26,7 @@ inherited FMassImport: TFMassImport
         Left = 112
         Top = 19
         Width = 252
-        Height = 170
+        Height = 192
         Caption = 'Jakie dane importujemy?'
         Items.Strings = (
           'Wyk'#322'adowcy'
@@ -35,7 +35,8 @@ inherited FMassImport: TFMassImport
           'Przedmioty'
           'Formy / rezerwacje'
           'Plan studi'#243'w'
-          'U'#322'o'#380'ony rozk'#322'ad zaj'#281#263)
+          'U'#322'o'#380'ony rozk'#322'ad zaj'#281#263
+          'Zale'#380'no'#347'ci')
         TabOrder = 0
         OnClick = importTypeClick
       end

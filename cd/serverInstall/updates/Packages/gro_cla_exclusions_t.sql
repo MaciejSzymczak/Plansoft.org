@@ -101,7 +101,7 @@ compound trigger
           group_name(g_rows(i).gro_id, v_g);
           group_name(v_conflict_gro, v_e);
           term_text(g_rows(i).day, g_rows(i).hour, v_time);
-          raise_application_error(-20060, 'Grupa ' || v_g || ' jest wykluczona z grupą ' || v_e
+          raise_application_error(-20060, 'Grupy ' || v_g || ' i ' || v_e || ' są od siebie zależne'
             || ' - nie mogą mieć zajęć w tym samym czasie (' || v_time || ').');
         exception
           when no_data_found then null;

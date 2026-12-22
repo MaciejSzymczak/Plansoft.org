@@ -1602,7 +1602,7 @@ begin
   anyR2 := (FMain.ShowAllAnyResCat1.ItemIndex > 0) and not (perObj and (FMain.TabViewType.TabIndex = 3));
 
   // "Gdzie mogê przenieœæ zajêcia?" (bSeeAvailable wciœniêty): wyk³adowcy, grupy i zasoby wszystkich zaznaczonych
-  // zajêæ (z wykluczeniami, jak przy "poka¿ wolne terminy"); same przenoszone zajêcia nie s¹ zajêtoœci¹
+  // zajêæ (z zale¿noœciami, jak przy "poka¿ wolne terminy"); same przenoszone zajêcia nie s¹ zajêtoœci¹
   AvLecCond := ''; AvGroCond := ''; AvRomCond := ''; AvNotCla := '';
   if FMain.seeAvailOn then begin
     if FMain.seeAvailLec <> '' then begin
@@ -4329,7 +4329,7 @@ var drawDone : boolean;
        StatusBar.Panels[1].Text := '';
        StatusBar.Panels[2].Text := '';
        StatusBar.Panels[3].Text := '';
-       StatusBar.Panels[4].Text := 'Zajêcia wykluczonych zasobów: '+IntToStr(Length(list));
+       StatusBar.Panels[4].Text := 'Zajêcia obiektów zale¿nych: '+IntToStr(Length(list));
        StatusBar.Panels[5].Text := '';
        StatusBar.Panels[6].Text := '';
        s := '';
@@ -4342,7 +4342,7 @@ var drawDone : boolean;
               'W³aœciciel:  ' + list[k].Owner;
        end;
        if Length(s) > 900 then s := Copy(s, 1, 900) + cr + '...';
-       drawFreeText(CenterString('Zajêcia wykluczonych zasobów ('+IntToStr(Length(list))+') - dwuklik: wybór do edycji', 97), s);
+       drawFreeText(CenterString('Zajêcia obiektów zale¿nych ('+IntToStr(Length(list))+') - dwuklik: wybór do edycji', 97), s);
     End;
 
     Procedure ClearPanel;
@@ -4620,7 +4620,7 @@ begin
     End;
    FProgress.Hide;
    if multiSkipped > 0 then
-     Info('Nie usuniêto '+IntToStr(multiSkipped)+' komórek z zajêciami kilku grup wykluczonych.'+cr+
+     Info('Nie usuniêto '+IntToStr(multiSkipped)+' komórek z zajêciami kilku obiektów zale¿nych.'+cr+
           'Kliknij dwukrotnie tak¹ komórkê, wybierz zajêcia z listy i usuñ je w oknie edycji lub w ich rozk³adzie.');
    finally
      weekSyncBatchEnd(autoSaverWasEnabled);
@@ -7517,7 +7517,7 @@ function TFMain.modifyClass;
 	  if (TabViewType.TabIndex <= 3) and (srcWeekObjectId <> -1) and (dstWeekObjectId <> -1) and (srcWeekObjectId <> dstWeekObjectId)
 	     and (Pos(';'+IntToStr(srcWeekObjectId)+';', ';'+iif(TabViewType.TabIndex = 0, oldClass.calc_lec_ids,
 	                                                   iif(TabViewType.TabIndex = 1, oldClass.calc_gro_ids, oldClass.calc_rom_ids))+';') = 0) then begin
-	    SError('To s¹ zajêcia wykluczonego zasobu - mo¿na je przesun¹æ lub skopiowaæ tylko w tej samej kolumnie.');
+	    SError('To s¹ zajêcia obiektu zale¿nego - mo¿na je przesun¹æ lub skopiowaæ tylko w tej samej kolumnie.');
 	    exit;
 	  end;
 
@@ -9091,13 +9091,13 @@ end;
 procedure TFMain.Przej1Click(Sender: TObject);
 begin
   inherited;
-  webBrowser('http://www.plansoft.org');
+  webBrowser('https://www.plansoft.org');
 end;
 
 procedure TFMain.Sprawddostpneaktualizacje1Click(Sender: TObject);
 begin
   inherited;
-  webBrowser('http://www.plansoft.org');
+  webBrowser('https://www.plansoft.org');
 end;
 
 procedure TFMain.Wybierz1Click(Sender: TObject);

@@ -6,7 +6,7 @@ Download
 	https://plansoft.org/wp-content/uploads/pdf/installClient_21C.zip
 	Password: !OpenPassword!
 	Schema				 https://github.com/MaciejSzymczak/Plansoft.org/blob/master/cd/serverInstall/updates/schema.dmp
-	PLANSOFT.ORG 		 http://plansoft.org/wp-content/uploads/pdf/install.zip
+	PLANSOFT.ORG 		 https://plansoft.org/wp-content/uploads/pdf/install.zip
 
 a. Install free for use Oracle DB, OracleXE213_Win64.zip
 		Run setup.exe 
@@ -36,13 +36,13 @@ b. Use SQLDeveloper to run the installation scripts described below in this file
 	run install_Step3.sql
 
 c. Perform the steps described here
-	http://www.plansoft.org/wp-content/uploads/pdf/InstrukcjaInstalacjiStacjaRobocza.pdf
+	https://www.plansoft.org/wp-content/uploads/pdf/InstrukcjaInstalacjiStacjaRobocza.pdf
 
 
 --- obsolete, ignore it --------------
-ORACLE_11G			 http://plansoft.org/InstallServer.zip
-ORACLE_11G_CLIENT		 http://plansoft.org/InstallClient.zip
-ORACLE_11G_SQL_DEVELOPER		 http://plansoft.org/InstallDev.zip
+ORACLE_11G			 https://plansoft.org/InstallServer.zip
+ORACLE_11G_CLIENT		 https://plansoft.org/InstallClient.zip
+ORACLE_11G_SQL_DEVELOPER		 https://plansoft.org/InstallDev.zip
 
 STEP 4 BACKUPS
 ================

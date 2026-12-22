@@ -1136,7 +1136,7 @@ inherited FBrowseROOMS: TFBrowseROOMS
                 Width = 0
                 Height = 16
                 Align = alTop
-                Caption = 'Wykluczenia'
+                Caption = 'Zale'#380'no'#347'ci'
                 TabOrder = 0
               end
               object pExclusionsButtons: TPanel
@@ -1151,7 +1151,7 @@ inherited FBrowseROOMS: TFBrowseROOMS
                   Top = 8
                   Width = 129
                   Height = 25
-                  Caption = 'Dodaj wykluczenie'
+                  Caption = 'Dodaj zale'#380'no'#347#263
                   TabOrder = 0
                   OnClick = BAddExclusionClick
                   Glyph.Data = {
@@ -1296,6 +1296,7 @@ inherited FBrowseROOMS: TFBrowseROOMS
                 DataSource = DSExclusions
                 Options = [dgTitles, dgColLines, dgRowLines, dgRowSelect, dgAlwaysShowSelection, dgCancelOnExit]
                 ReadOnly = True
+                OnDblClick = GExclusionsDblClick
                 TabOrder = 2
                 TitleFont.Charset = DEFAULT_CHARSET
                 TitleFont.Color = clWindowText
@@ -1321,7 +1322,7 @@ inherited FBrowseROOMS: TFBrowseROOMS
                     Expanded = False
                     FieldName = 'PRINT_EXCLUSION'
                     Title.Alignment = taCenter
-                    Title.Caption = 'Poka'#380' wykluczenie'
+                    Title.Caption = 'Poka'#380' zale'#380'no'#347#263
                     Width = 111
                     Visible = True
                   end>

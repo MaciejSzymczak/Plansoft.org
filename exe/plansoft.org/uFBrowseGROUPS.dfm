@@ -1245,7 +1245,7 @@ inherited FBrowseGROUPS: TFBrowseGROUPS
                 Width = 333
                 Height = 16
                 Align = alTop
-                Caption = 'Wykluczenia'
+                Caption = 'Zale'#380'no'#347'ci'
                 TabOrder = 0
               end
               object Panel7: TPanel
@@ -1260,7 +1260,7 @@ inherited FBrowseGROUPS: TFBrowseGROUPS
                   Top = 8
                   Width = 129
                   Height = 25
-                  Caption = 'Dodaj wykluczenie'
+                  Caption = 'Dodaj zale'#380'no'#347#263
                   TabOrder = 0
                   OnClick = BitBtn2Click
                   Glyph.Data = {
@@ -1418,7 +1418,7 @@ inherited FBrowseGROUPS: TFBrowseGROUPS
                 TitleFont.Height = -11
                 TitleFont.Name = 'MS Sans Serif'
                 TitleFont.Style = [fsBold]
-                OnCellClick = GExclusionsCellClick
+                OnDblClick = GExclusionsDblClick
                 OnTitleClick = GridTitleClick
                 Columns = <
                   item
@@ -1439,7 +1439,7 @@ inherited FBrowseGROUPS: TFBrowseGROUPS
                     Expanded = False
                     FieldName = 'PRINT_EXCLUSION'
                     Title.Alignment = taCenter
-                    Title.Caption = 'Poka'#380' wykluczenie'
+                    Title.Caption = 'Poka'#380' zale'#380'no'#347#263
                     Width = 111
                     Visible = True
                   end

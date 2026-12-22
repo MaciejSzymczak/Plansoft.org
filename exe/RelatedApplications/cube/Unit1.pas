@@ -304,7 +304,7 @@ end;
 
 procedure TForm1.Timer1Timer(Sender: TObject);
 begin
- //http://www.plansoft.org/
+ //https://www.plansoft.org/
 
  step := step + 0.3;
 

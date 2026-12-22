@@ -8,7 +8,10 @@ begin
      ,comments => '');
 --DISPLAY SCHEDULED JOBS:  select * from dba_scheduler_jobs
 --DROP JOB              :  begin dbms_scheduler.drop_job('CNT2'); end;
-end; 
+exception
+  -- ORA-27477: the job already exists (e.g. imported from the dmp file) - nothing to do
+  when others then if sqlcode <> -27477 then raise; end if;
+end;
 /
 
 begin
@@ -21,6 +24,9 @@ begin
 	 ,comments => '');
 --DISPLAY SCHEDULED JOBS:  select * from dba_scheduler_jobs
 --DROP JOB              :  begin dbms_scheduler.drop_job('WAITING_TASKS_PROCESSOR'); end;
+exception
+  -- ORA-27477: the job already exists (e.g. imported from the dmp file) - nothing to do
+  when others then if sqlcode <> -27477 then raise; end if;
 end;
 /
 
@@ -31,7 +37,8 @@ end;
 /
 
 
-insert into system_parameters (name, value) values ('DIFF_MODE', 'SCHEDULER');
+-- not inserted again when it already exists (e.g. imported from the dmp file)
+insert into system_parameters (name, value) select 'DIFF_MODE', 'SCHEDULER' from dual where not exists (select 1 from system_parameters where name = 'DIFF_MODE');
 Commit;
 
 
@@ -48,6 +55,9 @@ begin
 --DIS'PLAY SCHEDULED JOBS:  select * from dba_scheduler_jobs
 --DROP JOB              :  begin dbms_scheduler.drop_job('DIFF_CATCHER_JOB'); end;
 --LOG: select to_char(created,'yyyy-mm-dd hh24:mi:ss'), message from xxmsztools_eventlog where module_name = 'DIFF_CATCHER' order by id desc
+exception
+  -- ORA-27477: the job already exists (e.g. imported from the dmp file) - nothing to do
+  when others then if sqlcode <> -27477 then raise; end if;
 end;
 /
 

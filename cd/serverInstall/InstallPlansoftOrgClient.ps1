@@ -6,10 +6,10 @@
  CO ROBI SKRYPT (kolejno):
 
    1a. Pobiera, rozpakowuje i uruchamia instalator programu Planowanie:
-         http://plansoft.org/wp-content/uploads/pdf/install.zip  (zawiera install.exe)
+         https://plansoft.org/wp-content/uploads/pdf/install.zip  (zawiera install.exe)
 
    2a. Pobiera pakiet klienta Oracle:
-         http://plansoft.org/wp-content/uploads/pdf/installClient_21C.zip
+         https://plansoft.org/wp-content/uploads/pdf/installClient_21C.zip
        i rozpakowuje go. Hasło do pliku: !OpenPassword!
 
    2b. Rozpakowuje ODAC21.12Xcopy_x86.zip do folderu Downloads\ODACInstall,
@@ -49,12 +49,14 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'   # w PS 5.1 pasek postępu bardzo spowalnia Invoke-WebRequest
+# pobieranie przez https: PS 5.1 domyślnie może nie używać TLS 1.2
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 #-------------------------------------------------------------------------------
 # Ustawienia
 #-------------------------------------------------------------------------------
-$PlansoftZipUrl = 'http://plansoft.org/wp-content/uploads/pdf/install.zip'
-$ClientZipUrl   = 'http://plansoft.org/wp-content/uploads/pdf/installClient_21C.zip'
+$PlansoftZipUrl = 'https://plansoft.org/wp-content/uploads/pdf/install.zip'
+$ClientZipUrl   = 'https://plansoft.org/wp-content/uploads/pdf/installClient_21C.zip'
 $ClientZipPass  = '!OpenPassword!'
 $OdacHome       = 'c:\odac'
 $OdacHomeName   = 'odac'

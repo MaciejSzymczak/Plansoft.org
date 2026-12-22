@@ -1932,7 +1932,7 @@ initialization
  ApplicationDir := extractFileDir(application.exename);
  //FileCtrl.ForceDirectories(GetD+ '\'+GetTerminalName);
 
- VersionOfApplication := '2026-12-21';
+ VersionOfApplication := '2026-12-22';
  NazwaAplikacji := Application.Title+' ('+VersionOfApplication+')';
 
  try

@@ -362,7 +362,7 @@ export class BrowseWindow {
     form.append(this.formError, actions);
     form.addEventListener('submit', e => { e.preventDefault(); this.save(); });
     w.append(form);
-    // 2026-12: Wykluczenia nad przestarzałymi zależnościami nadrzędny / podrzędny (jak w Delphi)
+    // 2026-12: Zależności nad przestarzałymi zależnościami nadrzędny / podrzędny (jak w Delphi)
     if (this.meta.exclusions && this.mode !== 'insert' && this.current) this.renderExclusions(w, readOnly);
     if (this.meta.hierarchy && this.mode !== 'insert' && this.current) this.renderHierarchy(w, readOnly);
   }
@@ -586,7 +586,7 @@ export class BrowseWindow {
   pickRelated(parent, reload) {
     const box = el('div', 'b-confirm b-pick');
     // 2026-12: the old parent / child mechanism is obsolete - exclusions instead (UUtilities.warnObsoleteHierarchy in Delphi)
-    box.append(el('p', 'error', 'Zasoby nadrzędne / podrzędne to PRZESTARZAŁY mechanizm. Zamiast niego używaj Wykluczeń (sekcja "Wykluczenia" powyżej): są szybsze, baza danych gwarantuje brak konfliktów, a zajęcia wykluczone są widoczne w siatce i na wydrukach.'));
+    box.append(el('p', 'error', 'Zasoby nadrzędne / podrzędne to PRZESTARZAŁY mechanizm. Zamiast niego używaj Zależności (sekcja "Zależności" powyżej): są szybsze, baza danych gwarantuje brak konfliktów, a zajęcia obiektów zależnych są widoczne w siatce i na wydrukach.'));
     box.append(el('p', '', parent ? 'Wybierz rekordy nadrzędne:' : 'Wybierz rekordy podrzędne:'));
     const q = el('input'); q.type = 'search'; q.placeholder = 'Szukaj…';
     const list = el('div', 'b-pick-list');
@@ -617,12 +617,12 @@ export class BrowseWindow {
     load();
   }
 
-  // --- wykluczenia (wykładowcy, grupy, zasoby): obiekty, które nie mogą mieć zajęć w tym samym czasie (zakładka "Wykluczenia" w Delphi) ---
+  // --- zależności (EXCLUSIONS; wykładowcy, grupy, zasoby): obiekty, które nie mogą mieć zajęć w tym samym czasie (sekcja "Zależności" w Delphi) ---
   async renderExclusions(w, readOnly) {
     const box = el('section', 'b-hier');
     const head = el('div', 'b-hier-head');
-    head.append(el('h3', '', 'Wykluczenia'), el('span', 'spacer'));
-    head.title = 'Wykluczone obiekty nie mogą mieć zajęć w tym samym czasie co ten obiekt.';
+    head.append(el('h3', '', 'Zależności'), el('span', 'spacer'));
+    head.title = 'Obiekty zależne nie mogą mieć zajęć w tym samym czasie co ten obiekt.';
     const id = this.current.id;
     const list = el('div', 'b-hier-list');
     const load = async () => {
@@ -643,20 +643,20 @@ export class BrowseWindow {
         list.append(row);
       }
     };
-    if (!readOnly) head.append(button('Dodaj wykluczenie', 'secondary small', () => this.pickExclusions(load)));
+    if (!readOnly) head.append(button('Dodaj zależność', 'secondary small', () => this.pickExclusions(load)));
     box.append(head, list);
     w.append(box);
     load();
   }
 
-  // wybór obiektów do wykluczenia (LookupWindow w UUtilities.exclusionsAdd); "drukuj" - pytanie o pokazywanie na rozkładzie
+  // wybór obiektów zależnych (LookupWindow w UUtilities.exclusionsAdd); "drukuj" - pytanie o pokazywanie na rozkładzie
   pickExclusions(reload) {
     const box = el('div', 'b-confirm b-pick');
     box.append(el('p', '', 'Wybierz obiekty, które nie mogą mieć zajęć w tym samym czasie:'));
     const q = el('input'); q.type = 'search'; q.placeholder = 'Szukaj…';
     const list = el('div', 'b-pick-list');
     const pr = el('label', 'check'); const prc = el('input'); prc.type = 'checkbox';
-    pr.append(prc, ' Wykluczenie ma być pokazywane na rozkładzie (siatka, wydruk)');
+    pr.append(prc, ' Zależność ma być pokazywana na rozkładzie (siatka, wydruk)');
     const chosen = new Set();
     const load = async () => {
       const rows = await this.api(`browse/${this.type}?q=${encodeURIComponent(q.value.trim())}`);

@@ -573,7 +573,7 @@ export function fillClasses(container, data, layout, helpers) {
       td.append(box);
       td._units = [unit(td, box, list, list.map(sig).sort().join('\n'))];
     }
-    td.title = (excl ? (list.length > 1 ? `Zajęcia wykluczonych (${list.length}):\n\n` : 'Zajęcie wykluczonego:\n') : '') + list.map(x => [
+    td.title = (excl ? (list.length > 1 ? `Zajęcia obiektów zależnych (${list.length}):\n\n` : 'Zajęcie obiektu zależnego:\n') : '') + list.map(x => [
       `${x.subName || x.sub}${x.formName ? ' – ' + x.formName : ''}`,
       x.lecturers && 'Wykładowcy: ' + x.lecturers,
       x.groups && 'Grupy: ' + x.groups,

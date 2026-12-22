@@ -174,6 +174,10 @@ function getExcludedResources (Ids : string; colName : string) : string;
 // common terms; true when something was saved. exclusionsRemove: removes the exclusion in both directions.
 function exclusionsAdd ( resKind : char; resId : string ) : boolean;
 function exclusionsRemove ( resId, excludedId : string ) : boolean;
+// 2026-12: a double click in the list of the dependencies (Zale¿noœci) of a lecturer / group / room: the fields of the
+// dependency (read only) and its system fields; only "Poka¿ zale¿noœæ" can be changed (both directions, when
+// canChange). True when it was changed (refresh the list).
+function exclusionShow ( exclId : string; canChange : boolean ) : boolean;
 // 2026-12: the old mechanism of parent / child resources is obsolete - a question (Tak / Nie) BEFORE it is used;
 // true = the user wants to continue anyway
 function warnObsoleteHierarchy : boolean;
@@ -228,7 +232,7 @@ var raiseException : boolean;
 
 implementation
 
-Uses UFProgramSettings, StrUtils, Controls, UFLookupWindow, UFFloatingMessage;
+Uses UFProgramSettings, StrUtils, Controls, UFLookupWindow, UFFloatingMessage, Forms, Graphics;
 
 function LROR (S : String; WordDelim : Char) : String;
 Var Buffer : Array of String;
@@ -272,7 +276,7 @@ begin
   if keyValues = '' then exit;
 
   print := '-';
-  if Question('Czy wykluczenie ma byæ pokazywane na rozk³adzie (siatka, wydruk, WWW, kalendarz ICS)?') = id_yes then print := '+';
+  if Question('Czy zale¿noœæ ma byæ pokazywana na rozk³adzie (siatka, wydruk, WWW, kalendarz ICS)?') = id_yes then print := '+';
 
   for t := 1 to WordCount(keyValues, [',']) do begin
     excludedId := ExtractWord(t, keyValues, [',']);
@@ -306,9 +310,9 @@ function warnObsoleteHierarchy : boolean;
 begin
   result := Question(
     'Zasoby nadrzêdne / podrzêdne to PRZESTARZA£Y mechanizm.'+cr+cr+
-    'Zamiast niego u¿ywaj Wykluczeñ (sekcja "Wykluczenia" powy¿ej):'+cr+
+    'Zamiast niego u¿ywaj Zale¿noœci (sekcja "Zale¿noœci" powy¿ej):'+cr+
     's¹ szybsze, baza danych gwarantuje brak konfliktów,'+cr+
-    'a zajêcia wykluczone s¹ widoczne w siatce i na wydrukach.'+cr+cr+
+    'a zajêcia obiektów zale¿nych s¹ widoczne w siatce i na wydrukach.'+cr+cr+
     'Czy mimo to chcesz kontynuowaæ?') = id_yes;
 end;
 
@@ -317,9 +321,142 @@ function exclusionsRemove ( resId, excludedId : string ) : boolean;
 begin
   result := false;
   if (StrToIntDef(resId, -1) <= 0) or (StrToIntDef(excludedId, -1) <= 0) then exit;
-  if Question('Czy na pewno chcesz usun¹æ zaznaczone wykluczenie (w obu kierunkach)?') <> id_yes then exit;
+  if Question('Czy na pewno chcesz usun¹æ zaznaczon¹ zale¿noœæ (w obu kierunkach)?') <> id_yes then exit;
   DModule.SQL('delete from exclusions where (res_id = '+resId+' and res_id_excluded = '+excludedId+') or (res_id = '+excludedId+' and res_id_excluded = '+resId+')');
   result := true;
+end;
+
+// 2026-12: see the declaration
+function exclusionShow ( exclId : string; canChange : boolean ) : boolean;
+var f : TForm;
+    y : integer;
+    chPrint : TCheckBox;
+    resId, exclResId, parentName, childName, oldPrint : string;
+    vDateFrom, vDateTo, vType, vIntegration, vCreatedBy, vCreation, vUpdatedBy, vUpdate : string;
+
+  function fmtDate ( fld : string; withTime : boolean ) : string;
+  begin
+    result := '';
+    if DModule.QWork.FieldByName(fld).IsNull then exit;
+    if withTime then result := FormatDateTime('yyyy"-"mm"-"dd hh":"nn":"ss', DModule.QWork.FieldByName(fld).AsDateTime)
+                else result := FormatDateTime('yyyy"-"mm"-"dd', DModule.QWork.FieldByName(fld).AsDateTime);
+  end;
+
+  function section ( const caption : string; rows : integer ) : TGroupBox;
+  begin
+    result := TGroupBox.Create(f);
+    result.Parent  := f;
+    result.Caption := ' '+caption+' ';
+    result.Left    := 8;
+    result.Top     := y;
+    result.Width   := f.ClientWidth - 16;
+    result.Height  := 24 + rows * 26;
+    y := y + result.Height + 8;
+  end;
+
+  procedure row ( box : TGroupBox; idx : integer; const caption, value : string );
+  var l : TLabel;
+      e : TEdit;
+  begin
+    l := TLabel.Create(f);
+    l.Parent  := box;
+    l.Caption := caption;
+    l.Left    := 10;
+    l.Top     := 22 + idx * 26 + 3;
+    e := TEdit.Create(f);
+    e.Parent   := box;
+    e.Left     := 130;
+    e.Top      := 22 + idx * 26;
+    e.Width    := box.ClientWidth - 140;
+    e.Text     := value;
+    e.ReadOnly := true;
+    e.Color    := clBtnFace;
+    e.TabStop  := false;
+  end;
+
+var box : TGroupBox;
+    b : TButton;
+begin
+  result := false;
+  if StrToIntDef(exclId, -1) = -1 then exit;
+  DModule.OpenSQL(
+    'select e.*, (select name from resources where id = e.res_id) res_dsp,'+
+    '       (select name from resources where id = e.res_id_excluded) res_excluded_dsp'+
+    '  from exclusions e where e.id = '+exclId);
+  if DModule.QWork.Eof then exit;
+  with DModule.QWork do begin
+    resId     := FieldByName('res_id').AsString;
+    exclResId := FieldByName('res_id_excluded').AsString;
+    vType     := FieldByName('type').AsString;
+    // Pod: res_id is the parent (nadrzêdny), Nad: res_id is the child (podrzêdny) - see exclusionsAdd
+    if vType = 'Nad' then begin
+      parentName := FieldByName('res_excluded_dsp').AsString;
+      childName  := FieldByName('res_dsp').AsString;
+    end else begin
+      parentName := FieldByName('res_dsp').AsString;
+      childName  := FieldByName('res_excluded_dsp').AsString;
+    end;
+    oldPrint     := iif(FieldByName('print_exclusion').AsString = '-', '-', '+');
+    vDateFrom    := fmtDate('date_from', false);
+    vDateTo      := fmtDate('date_to', false);
+    vCreatedBy   := FieldByName('created_by').AsString;
+    vCreation    := fmtDate('creation_date', true);
+    vUpdatedBy   := FieldByName('last_updated_by').AsString;
+    vUpdate      := fmtDate('last_update_date', true);
+    vIntegration := '';
+    if FindField('integration_id') <> nil then vIntegration := FieldByName('integration_id').AsString;
+    Close;
+  end;
+
+  f := TForm.Create(nil);
+  try
+    f.Caption     := 'Zale¿noœæ';
+    f.BorderStyle := bsDialog;
+    f.Position    := poScreenCenter;
+    f.Font.Name   := 'MS Sans Serif';
+    f.ClientWidth := 440;
+    y := 8;
+
+    box := section('Zale¿noœæ', 5);
+    row(box, 0, 'Nadrzêdny', parentName);
+    row(box, 1, 'Podrzêdny', childName);
+    row(box, 2, 'Data od', vDateFrom);
+    row(box, 3, 'Data do', vDateTo);
+    chPrint := TCheckBox.Create(f);
+    chPrint.Parent  := box;
+    chPrint.Left    := 10;
+    chPrint.Top     := 22 + 4 * 26 + 2;
+    chPrint.Width   := box.ClientWidth - 20;
+    chPrint.Caption := 'Poka¿ zale¿noœæ (siatka, wydruk, WWW, kalendarz ICS)';
+    chPrint.Checked := oldPrint = '+';
+    chPrint.Enabled := canChange;
+
+    box := section('Pola systemowe', 7);
+    row(box, 0, 'ID', exclId);
+    row(box, 1, 'Typ', vType);
+    row(box, 2, 'Integration Id', vIntegration);
+    row(box, 3, 'Utworzy³', vCreatedBy);
+    row(box, 4, 'Data utworzenia', vCreation);
+    row(box, 5, 'Zmodyfikowa³', vUpdatedBy);
+    row(box, 6, 'Data modyfikacji', vUpdate);
+
+    b := TButton.Create(f);
+    b.Parent := f; b.Caption := 'OK'; b.ModalResult := mrOK; b.Default := true;
+    b.Left := f.ClientWidth - 2 * 88; b.Top := y; b.Width := 80;
+    b := TButton.Create(f);
+    b.Parent := f; b.Caption := 'Anuluj'; b.ModalResult := mrCancel; b.Cancel := true;
+    b.Left := f.ClientWidth - 88; b.Top := y; b.Width := 80;
+    f.ClientHeight := y + 25 + 8;
+
+    if (f.ShowModal = mrOK) and canChange and (iif(chPrint.Checked, '+', '-') <> oldPrint) then begin
+      // both directions (Pod / Nad) - as exclusionsAdd writes them
+      DModule.SQL('update exclusions set print_exclusion = '''+iif(chPrint.Checked, '+', '-')+''''+
+                  ' where (res_id = '+resId+' and res_id_excluded = '+exclResId+') or (res_id = '+exclResId+' and res_id_excluded = '+resId+')');
+      result := true;
+    end;
+  finally
+    f.Free;
+  end;
 end;
 
 function getExcludedResources (Ids : string; colName : string) : string;
@@ -2107,7 +2244,7 @@ begin
 end;
 
 //the text of an application error of the database (raise_application_error) without the code and the call stack:
-//'ORA-20060: Grupa A jest wykluczona ...'#10'ORA-06512: ...' -> 'Grupa A jest wykluczona ...'
+//'ORA-20060: Grupy A i B s¹ od siebie zale¿ne ...'#10'ORA-06512: ...' -> 'Grupy A i B s¹ od siebie zale¿ne ...'
 function oraUserMessage ( const msg, code : string ) : string;
 var p, i : integer;
 begin
@@ -2202,7 +2339,7 @@ begin
         SError('Inny u¿ytkownik w³aœnie modyfikuje dane, spróbuj za chwilê.')
       else if Pos('ORA-20060', E.Message)<>0 then
         //trigger GRO_CLA_EXCLUSIONS_T: a class of an excluded group at the same time (e.g. saved meanwhile by another user)
-        SError('Nie mo¿na zapisaæ '+fprogramsettings.profileObjectNameClassgen.text +' - konflikt z wykluczeniem grup:'+cr+cr+
+        SError('Nie mo¿na zapisaæ '+fprogramsettings.profileObjectNameClassgen.text +' - konflikt z zale¿noœci¹:'+cr+cr+
               oraUserMessage(E.Message, 'ORA-20060'))
       else if Pos('ORA-20000', E.Message)<>0 then
         //show user message only

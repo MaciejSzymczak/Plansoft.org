@@ -463,7 +463,7 @@ begin
       subjectCache := TClassBySubjectCache.Create;
       subjectCache.init;
     end else begin
-      // zajêcia razem z obiektami nadrzêdnymi i podrzêdnymi oraz wykluczeniami - jak w wydruku semestralnym
+      // zajêcia razem z obiektami nadrzêdnymi i podrzêdnymi oraz zale¿noœciami - jak w wydruku semestralnym
       chart := tcurrentChartClasses.Create;
       chart.init(gen.IcsSQLHolder.Lines.Text, weekId, resId, resType, gen);
     end;
@@ -638,7 +638,7 @@ begin
     add('</div>');
 
     add('<div class="foot"><span>Data aktualizacji: '+DateTimeToStr(Now())+'</span>'+
-        '<span>Dokument utworzony w programie <a href="http://www.plansoft.org">Plansoft.org</a></span></div>');
+        '<span>Dokument utworzony w programie <a href="https://www.plansoft.org">Plansoft.org</a></span></div>');
     add('</div>');
     add('</body>');
     add('</html>');

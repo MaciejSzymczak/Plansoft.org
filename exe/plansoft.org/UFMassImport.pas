@@ -75,6 +75,12 @@ var LCID : Integer;
     uniqueCheckErrorMessage : string;
     l_raw_integration_id : string;
     isDeleteRow, rowHasData : boolean;
+    // 2026-12: import "Zale¿noœci" (EXCLUSIONS)
+    l_kind : char;
+    l_res1, l_res2, l_print, l_dfrom, l_dto, l_err, l_cnt, l_claT, l_claC : string;
+    l_dateOk : boolean;
+    depConflictCnt : integer;
+    depConflictInfo : string;
 
     function verifyHeader ( cols, expectedCols : string ) : boolean;
     begin
@@ -92,6 +98,102 @@ var LCID : Integer;
       result := true;
       for i := low(vals) to high(vals) do
         if vals[i] <> '' then begin result := false; exit; end;
+    end;
+
+    // 2026-12: import "Zale¿noœci" - a header cell: small letters, one space instead of line breaks
+    function normHeader ( const s : string ) : string;
+    var i : integer;
+    begin
+      result := AnsiLowerCase(Trim(s));
+      for i := 1 to Length(result) do
+        if (result[i] = #10) or (result[i] = #13) or (result[i] = #9) then result[i] := ' ';
+      while Pos('  ', result) > 0 do result := StringReplace(result, '  ', ' ', [rfReplaceAll]);
+    end;
+
+    // the kind of the objects of a dependency: L - lecturers, G - groups, R - rooms / resources; ' ' - unknown
+    function depKind ( const s : string ) : char;
+    var k : string;
+    begin
+      k := AnsiLowerCase(Trim(s));
+      if k = 'grupa' then result := 'G'
+      else if (k = 'sala') or (k = 'zasób') or (k = 'zasob') then result := 'R'
+      else if (k = 'wyk³adowca') or (k = 'wykladowca') then result := 'L'
+      else result := ' ';
+    end;
+
+    // the id of the object of a dependency; '' and errMsg when not found or not unique. Tried in turn: the abbreviation
+    // (lecturers, groups) / the name (rooms), the full name, Integration Id
+    function depResId ( kind : char; const value : string; var errMsg : string ) : string;
+    var conds : array of string;
+        i : integer;
+        table, cnt : string;
+    begin
+      result := '';
+      errMsg := '';
+      case kind of
+        'L': begin
+               table := 'lecturers'; SetLength(conds, 4);
+               conds[0] := 'abbreviation = :v';
+               conds[1] := 'first_name||'' ''||last_name = :v';
+               conds[2] := 'last_name||'' ''||first_name = :v';
+               conds[3] := 'integration_id = :v';
+             end;
+        'G': begin
+               table := 'groups'; SetLength(conds, 3);
+               conds[0] := 'abbreviation = :v';
+               conds[1] := 'name = :v';
+               conds[2] := 'integration_id = :v';
+             end;
+        else begin
+               table := 'rooms'; SetLength(conds, 3);
+               conds[0] := 'name = :v';
+               conds[1] := 'name||'' ''||attribs_01 = :v';
+               conds[2] := 'integration_id = :v';
+             end;
+      end;
+      for i := 0 to High(conds) do begin
+        cnt := dmodule.SingleValue('select count(*) from '+table+' where '+conds[i], 'v='+value);
+        if cnt = '1' then begin
+          result := dmodule.SingleValue('select id from '+table+' where '+conds[i], 'v='+value);
+          exit;
+        end;
+        if cnt <> '0' then begin
+          errMsg := 'Wartoœæ "'+value+'" pasuje do kilku obiektów ('+cnt+'). Podaj wartoœæ jednoznaczn¹, np. Integration Id.';
+          exit;
+        end;
+      end;
+      errMsg := 'Nie znaleziono obiektu "'+value+'".';
+    end;
+
+    // a date of the file: a date cell of Excel (Value2 = the number of days) or a text RRRR-MM-DD, DD.MM.RRRR, RRRR.MM.DD;
+    // the result RRRR-MM-DD, '' = no date; ok = false - not a date
+    function depDate ( const s : string; var ok : boolean ) : string;
+    var f : double;
+        d : TDateTime;
+        t : string;
+    begin
+      ok := true;
+      result := '';
+      t := Trim(s);
+      if t = '' then exit;
+      ok := false;
+      if (Length(t) = 10) and (t[5] in ['-', '.']) and (t[8] in ['-', '.']) then
+        ok := TryEncodeDate(StrToIntDef(Copy(t, 1, 4), 0), StrToIntDef(Copy(t, 6, 2), 0), StrToIntDef(Copy(t, 9, 2), 0), d)
+      else if (Length(t) = 10) and (t[3] in ['-', '.']) and (t[6] in ['-', '.']) then
+        ok := TryEncodeDate(StrToIntDef(Copy(t, 7, 4), 0), StrToIntDef(Copy(t, 4, 2), 0), StrToIntDef(Copy(t, 1, 2), 0), d)
+      else if TryStrToFloat(t, f) and (f >= 1) and (f < 2958466) then begin
+        d := Int(f);
+        ok := true;
+      end;
+      if ok then result := FormatDateTime('yyyy"-"mm"-"dd', d);
+    end;
+
+    // an error in a row of the file: the message, nothing is saved
+    procedure depError ( const msg : string );
+    begin
+      FProgress.Hide;
+      dmodule.RollbackTrans;
+      SError(l_entire + msg);
     end;
 
     procedure addPermission( pObjectAlias : string; pId : String );
@@ -183,12 +285,22 @@ begin
       2:if not verifyHeader ( c_col1+', '+c_col2+', '+c_col3+', '+c_col4+', '+c_col5+', '+c_col6+', '+c_col7,             'Sala, Budynek, Pojemnoœæ, Wyposa¿enie, S³owa kluczowe, Integration Id, Jednostka organizacyjna'                                                     ) then exit;
       3:if not verifyHeader ( c_col1+', '+c_col2+', '+c_col3+', '+c_col4+', '+c_col5+', '+c_col6,                         'Skrót, Nazwa, Kierunki, S³owa kluczowe, Integration Id, Jednostka organizacyjna'                                                                    ) then exit;
       4:if not verifyHeader ( c_col1+', '+c_col2+', '+c_col3+', '+c_col4,                                     'Skrót, Nazwa, Rodzaj (C=Forma zajêæ R=Forma rezerwacji), Integration Id'                                                                            ) then exit;
+      //2026-12: Zale¿noœci - the headers of the template have line breaks; only the beginnings are checked
+      7:if not ( (Pos('rodzaj', normHeader(c_col1)) = 1) and (normHeader(c_col4) = 'integration id') and (Pos('pokazywa', normHeader(c_col5)) = 1)
+                 and (Pos('data', normHeader(c_col6)) = 1) and (Pos('data', normHeader(c_col7)) = 1) ) then begin
+          SError('Ups, czy na pewno u¿yto odpowiedni szablon pliku? Pierwszy wiersz powinien zawieraæ nag³ówek. '+cr+
+                 'POWINNO BYÆ: Rodzaj (Grupa, Sala, Wyk³adowca), Obiekt nadrzêdny, Obiekt podrzêdny, Integration Id, Pokazywaæ na rozk³adzie?, Data obowi¹zywania od, Data obowi¹zywania do'+cr+
+                 'JEST: '+normHeader(c_col1)+', '+normHeader(c_col2)+', '+normHeader(c_col3)+', '+normHeader(c_col4)+', '+normHeader(c_col5)+', '+normHeader(c_col6)+', '+normHeader(c_col7));
+          exit;
+        end;
       //no verification for time table
     end;
 
     uniqueCheck := Tmap.Create;
     uniqueCheck.init(false);
     uniqueCheckErrorMessage := '';
+    depConflictCnt := 0;
+    depConflictInfo := '';
 
     case importType.ItemIndex of
       //0:
@@ -216,6 +328,8 @@ begin
       l_col8 := ExcelApplication.Range['H'+strLineNum,'H'+strLineNum].Value2;
       l_colour       := intToStr( getRandomColor );
       rowHasData := (l_col1<>'') or (l_col2<>'') or (l_col3<>'') or (l_col4<>'') or (l_col5<>'') or (l_col6<>'') or (l_col7<>'') or (l_col8<>'');
+      //2026-12: Zale¿noœci - a row with the kind only (e.g. the rest of the template) ends the file
+      if importType.ItemIndex = 7 then rowHasData := (l_col2<>'') or (l_col3<>'') or (l_col4<>'');
 
       l_entire       := 'Rekord danych:' + cr+ cr + 'Wiersz:' +  strLineNum + cr;
       if c_col1 <> '' then l_entire := l_entire + c_col1 + ':'+ l_col1 + cr;
@@ -235,6 +349,7 @@ begin
         3: begin uniqueKey := l_col1;             l_raw_integration_id := l_col5; integrationId := nvl(l_col5, uniqueKey); end;
         4: begin uniqueKey := l_col1;             l_raw_integration_id := l_col4; integrationId := nvl(l_col4, uniqueKey); end;
         5: begin uniqueKey := l_col7;             l_raw_integration_id := l_col7; integrationId := uniqueKey;              end;
+        7: begin uniqueKey := nvl(l_col4, l_col1+', '+l_col2+', '+l_col3); l_raw_integration_id := l_col4; integrationId := l_col4; end;
       end;
 
       case importType.ItemIndex of
@@ -244,6 +359,7 @@ begin
         3: isDeleteRow := (l_raw_integration_id<>'') and allEmpty([l_col1,l_col2,l_col3,l_col4,l_col6]);
         4: isDeleteRow := (l_raw_integration_id<>'') and allEmpty([l_col1,l_col2,l_col3]);
         5: isDeleteRow := (l_raw_integration_id<>'') and allEmpty([l_col1,l_col2,l_col3,l_col4,l_col5,l_col6]);
+        7: isDeleteRow := (l_raw_integration_id<>'') and allEmpty([l_col1,l_col2,l_col3,l_col5,l_col6,l_col7]);
       end;
 
       //l_orguni_id
@@ -379,6 +495,61 @@ begin
                            , 'lec_integration_id='+l_col1+';sub_integration_id='+l_col3+';for_integration_id='+l_col4+';gro_integration_id='+l_col2+';per_integration_id='+l_col5+';classes_cnt='+l_col6+';integration_id='+integrationId);
                  end;
                end;
+
+            //2026-12: Zale¿noœci (EXCLUSIONS) - as "Dodaj zale¿noœæ" in the windows Grupy / Wyk³adowcy / Sale: one dependency
+            //of a pair, two rows (Pod: B -> C, Nad: C -> B); the existing dependency of the pair (and the rows with the same
+            //Integration Id) are replaced. A row with Integration Id only - the dependency with this Integration Id is deleted.
+            7: begin
+                 if isDeleteRow then begin
+                   dmodule.SQL(myQuery, 'delete from exclusions where integration_id = :integration_id', 'integration_id='+integrationId);
+                 end else begin
+                   l_kind := depKind(l_col1);
+                   if l_kind = ' ' then begin depError('W kolumnie 1 dozwolone wartoœci to: "Grupa", "Sala" lub "Wyk³adowca". Jest: "'+l_col1+'"'); exit; end;
+                   if (l_col2 = '') or (l_col3 = '') then begin depError('Podaj oba obiekty zale¿noœci (kolumny 2 i 3).'); exit; end;
+                   l_res1 := depResId(l_kind, l_col2, l_err);
+                   if l_res1 = '' then begin depError('Kolumna 2: '+l_err); exit; end;
+                   l_res2 := depResId(l_kind, l_col3, l_err);
+                   if l_res2 = '' then begin depError('Kolumna 3: '+l_err); exit; end;
+                   if l_res1 = l_res2 then begin depError('Obiekt nie mo¿e byæ zale¿ny od samego siebie.'); exit; end;
+                   l_err := ';'+AnsiLowerCase(Trim(l_col5))+';';
+                   if Pos(l_err, ';tak;t;yes;y;1;+;') > 0 then l_print := '+'
+                   else if Pos(l_err, ';;nie;n;no;0;-;') > 0 then l_print := '-'
+                   else begin depError('W kolumnie 5 dozwolone wartoœci to: "Tak", "Nie" lub puste (= Nie). Jest: "'+l_col5+'"'); exit; end;
+                   l_dfrom := depDate(l_col6, l_dateOk);
+                   if not l_dateOk then begin depError('Kolumna 6: niepoprawna data "'+l_col6+'". U¿yj daty programu Excel lub tekstu RRRR-MM-DD.'); exit; end;
+                   l_dto := depDate(l_col7, l_dateOk);
+                   if not l_dateOk then begin depError('Kolumna 7: niepoprawna data "'+l_col7+'". U¿yj daty programu Excel lub tekstu RRRR-MM-DD.'); exit; end;
+                   if (l_dfrom <> '') and (l_dto <> '') and (l_dfrom > l_dto) then begin depError('Data obowi¹zywania od jest póŸniejsza ni¿ data obowi¹zywania do.'); exit; end;
+
+                   dmodule.SQL(myQuery,
+                     'delete from exclusions where (res_id = :a and res_id_excluded = :b) or (res_id = :b2 and res_id_excluded = :a2) or integration_id = :integration_id',
+                     'a='+l_res1+';b='+l_res2+';b2='+l_res2+';a2='+l_res1+';integration_id='+integrationId);
+                   dmodule.SQL(myQuery,
+                     'insert into exclusions (id, res_id, res_id_excluded, print_exclusion, type, date_from, date_to, integration_id)'+
+                     ' values (main_seq.nextval, :a, :b, :print_exclusion, ''Pod'', to_date(:date_from, ''YYYY-MM-DD''), to_date(:date_to, ''YYYY-MM-DD''), :integration_id)',
+                     'a='+l_res1+';b='+l_res2+';print_exclusion='+l_print+';date_from='+l_dfrom+';date_to='+l_dto+';integration_id='+integrationId);
+                   dmodule.SQL(myQuery,
+                     'insert into exclusions (id, res_id, res_id_excluded, print_exclusion, type, date_from, date_to, integration_id)'+
+                     ' values (main_seq.nextval, :a, :b, :print_exclusion, ''Nad'', to_date(:date_from, ''YYYY-MM-DD''), to_date(:date_to, ''YYYY-MM-DD''), :integration_id)',
+                     'a='+l_res2+';b='+l_res1+';print_exclusion='+l_print+';date_from='+l_dfrom+';date_to='+l_dto+';integration_id='+integrationId);
+
+                   // the terms in which both objects already have classes: allowed (as in "Dodaj zale¿noœæ"), but reported
+                   case l_kind of
+                     'L': begin l_claT := 'lec_cla'; l_claC := 'lec_id'; end;
+                     'G': begin l_claT := 'gro_cla'; l_claC := 'gro_id'; end;
+                     else begin l_claT := 'rom_cla'; l_claC := 'rom_id'; end;
+                   end;
+                   l_cnt := dmodule.SingleValue(
+                     'select count(*) from (select day, hour from '+l_claT+' where '+l_claC+' = :a and no_conflict_flag is null'+
+                     ' intersect select day, hour from '+l_claT+' where '+l_claC+' = :b and no_conflict_flag is null)',
+                     'a='+l_res1+';b='+l_res2);
+                   if StrToIntDef(l_cnt, 0) > 0 then begin
+                     inc(depConflictCnt, StrToInt(l_cnt));
+                     if WordCount(depConflictInfo, [#13]) < 20 then
+                       depConflictInfo := merge(depConflictInfo, l_col2+' - '+l_col3+': '+l_cnt, cr);
+                   end;
+                 end;
+               end;
           end;
         except
         on E:exception Do Begin
@@ -427,6 +598,12 @@ begin
     begin
       case importType.ItemIndex of
         0..4: SError('Rekordy zosta³y pomyœlnie zapisane.'+cr+cr+' Liczba zapisanych rekordów:' + intToStr(lineNum-2)+cr+cr+restartHint );
+        7: if depConflictCnt = 0 then
+             Info('Zale¿noœci zosta³y pomyœlnie zapisane.'+cr+cr+' Liczba zapisanych rekordów: ' + intToStr(lineNum-2))
+           else
+             Info('Zale¿noœci zosta³y pomyœlnie zapisane.'+cr+cr+' Liczba zapisanych rekordów: ' + intToStr(lineNum-2)+cr+cr+
+                  'Uwaga: istniej¹ terminy ('+intToStr(depConflictCnt)+'), w których zale¿ne obiekty maj¹ ju¿ zajêcia w tym samym czasie. '+
+                  'Te konflikty pozostaj¹ (nowych baza danych nie pozwoli zapisaæ):'+cr+cr+depConflictInfo);
         5: begin
              TT_Interface_Import(  iif(DeletePlan.Checked,'Y','N') );
              Info('Import zakoñczony. Wynik importu jest w raporcie.'+cr+cr+restartHint);
@@ -460,13 +637,14 @@ end;
 procedure TFMassImport.BTemplateClick(Sender: TObject);
 begin
   case importType.ItemIndex of
-   0: webBrowser('http://www.plansoft.org/wp-content/uploads/xlsx/wykladowcy.xlsx');
-   1: webBrowser('http://www.plansoft.org/wp-content/uploads/xlsx/grupy.xlsx');
-   2: webBrowser('http://www.plansoft.org/wp-content/uploads/xlsx/sale.xlsx');
-   3: webBrowser('http://www.plansoft.org/wp-content/uploads/xlsx/przedmioty.xlsx');
-   4: webBrowser('http://www.plansoft.org/wp-content/uploads/xlsx/formy_zajec.xlsx');
-   5: webBrowser('http://www.plansoft.org/wp-content/uploads/xlsx/Plan_Studiow.xlsx');
-   6: webBrowser('http://www.plansoft.org/wp-content/uploads/xlsx/UlozonyRozkladZajec.xlsx');
+   0: webBrowser('https://www.plansoft.org/wp-content/uploads/xlsx/wykladowcy.xlsx');
+   1: webBrowser('https://www.plansoft.org/wp-content/uploads/xlsx/grupy.xlsx');
+   2: webBrowser('https://www.plansoft.org/wp-content/uploads/xlsx/sale.xlsx');
+   3: webBrowser('https://www.plansoft.org/wp-content/uploads/xlsx/przedmioty.xlsx');
+   4: webBrowser('https://www.plansoft.org/wp-content/uploads/xlsx/formy_zajec.xlsx');
+   5: webBrowser('https://www.plansoft.org/wp-content/uploads/xlsx/Plan_Studiow.xlsx');
+   6: webBrowser('https://www.plansoft.org/wp-content/uploads/xlsx/UlozonyRozkladZajec.xlsx');
+   7: webBrowser('https://www.plansoft.org/wp-content/uploads/xlsx/Zaleznosci.xlsx');
   end;
   showImportPage;
 end;

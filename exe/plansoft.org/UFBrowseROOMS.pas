@@ -135,6 +135,7 @@ type
     procedure SpeedButton1Click(Sender: TObject);
     procedure BAddExclusionClick(Sender: TObject);
     procedure BDelExclusionClick(Sender: TObject);
+    procedure GExclusionsDblClick(Sender: TObject);
   private
     Counter  : Integer;
     priorPos : string;
@@ -354,6 +355,13 @@ procedure TFBrowseROOMS.BAddExclusionClick(Sender: TObject);
 begin
   If Query.IsEmpty Then Exit;
   if UUtilities.exclusionsAdd('R', Query.FieldByName('ID').AsString) then refreshDetails;
+end;
+
+// 2026-12: the fields of the dependency; "Poka¿ zale¿noœæ" can be changed
+procedure TFBrowseROOMS.GExclusionsDblClick(Sender: TObject);
+begin
+  If QExclusions.IsEmpty Then Exit;
+  if UUtilities.exclusionShow(QExclusions.FieldByName('id').AsString, not IsRecordReadOnly) then refreshDetails;
 end;
 
 procedure TFBrowseROOMS.BDelExclusionClick(Sender: TObject);
