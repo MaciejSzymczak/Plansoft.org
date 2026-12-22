@@ -45,7 +45,7 @@ inherited FCopyMethod: TFCopyMethod
       Width = 776
       Height = 48
       AutoSize = False
-      Caption = 'Wyeksportuj zaj'#281'cia do programu Excel, tam je popraw, np. zmie'#324' daty, a nast'#281'pnie zaimportuj je z powrotem do programu. Przycisk "3. Usu'#324' rozk'#322'ad" usuwa z rozk'#322'adu zaj'#281'cia zapisane w pliku - tak mo'#380'esz przenie'#347#263' zaj'#281'cia w nowe miejsce zamiast je kopiowa'#263'.'
+      Caption = 'Wyeksportuj zaj'#281'cia do programu Excel, tam je popraw, np. zmie'#324' daty, a nast'#281'pnie zaimportuj je z powrotem do programu. Przycisk "2. Usu'#324' rozk'#322'ad" usuwa z rozk'#322'adu zaj'#281'cia zapisane w pliku - tak mo'#380'esz przenie'#347#263' zaj'#281'cia w nowe miejsce zamiast je kopiowa'#263'.'
       Font.Charset = EASTEUROPE_CHARSET
       Font.Color = clWindowText
       Font.Height = -11
@@ -60,7 +60,7 @@ inherited FCopyMethod: TFCopyMethod
       Width = 776
       Height = 64
       AutoSize = False
-      Caption = 'Przy pobieraniu wybierz poprawiony plik. Zaznacz najpierw "Chc'#281' tylko przetestowa'#263' plik", a dopiero gdy test si'#281' uda - "Chc'#281' zaimportowa'#263' plik". Przenoszenie zaj'#281#263': zapisz rozk'#322'ad (1), zr'#243'b kopi'#281' pliku i popraw w niej daty, pobierz kopi'#281' (2), a potem usu'#324' zaj'#281'cia wed'#322'ug pierwotnego pliku (3).'
+      Caption = 'Przy pobieraniu wybierz poprawiony plik. Zaznacz najpierw "Chc'#281' tylko przetestowa'#263' plik", a dopiero gdy test si'#281' uda - "Chc'#281' zaimportowa'#263' plik". Przenoszenie zaj'#281#263': zapisz rozk'#322'ad (1), zr'#243'b kopi'#281' pliku i popraw w niej daty, usu'#324' zaj'#281'cia wed'#322'ug pierwotnego pliku (2), a potem pobierz kopi'#281' (3).'
       Font.Charset = EASTEUROPE_CHARSET
       Font.Color = clGrayText
       Font.Height = -11
@@ -85,28 +85,28 @@ inherited FCopyMethod: TFCopyMethod
       OnClick = BExportClick
     end
     object BImport: TBitBtn
-      Left = 275
+      Left = 538
       Top = 76
       Width = 250
       Height = 33
-      Caption = '2. Pobierz dane z programu Excel'
+      Caption = '3. Pobierz dane z programu Excel'
       Font.Charset = EASTEUROPE_CHARSET
       Font.Color = clWindowText
       Font.Height = -11
       Font.Name = 'Arial'
       Font.Style = []
       ParentFont = False
-      TabOrder = 1
+      TabOrder = 2
       OnClick = BImportClick
     end
     object BDelete: TPanel
-      Left = 538
+      Left = 275
       Top = 76
       Width = 250
       Height = 33
       Cursor = crHandPoint
       Hint = 'Usuwa z rozk'#322'adu zaj'#281'cia zapisane w wybranym pliku (w formacie przycisku 1)'
-      Caption = '3. Usu'#324' rozk'#322'ad zaj'#281#263' wed'#322'ug pliku'
+      Caption = '2. Usu'#324' rozk'#322'ad zaj'#281#263' wed'#322'ug pliku'
       Color = 2105536
       ParentBackground = False
       Font.Charset = EASTEUROPE_CHARSET
@@ -117,7 +117,7 @@ inherited FCopyMethod: TFCopyMethod
       ParentFont = False
       ParentShowHint = False
       ShowHint = True
-      TabOrder = 2
+      TabOrder = 1
       OnClick = BDeleteClick
     end
   end

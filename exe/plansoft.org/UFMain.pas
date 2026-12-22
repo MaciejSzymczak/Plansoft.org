@@ -1195,7 +1195,7 @@ type
     procedure invertReservations;
     procedure SetRatio ( pratio : integer);
     procedure set_tmp_selected_dates(const withSyncWeeks : boolean = false);
-    procedure RunMassImport(whatObject : Integer);
+    procedure RunMassImport(whatObject : Integer; const closeAfterImport : boolean = false);
 
 
     //Operacje grupowe
@@ -9519,7 +9519,7 @@ begin
   End;
 end;
 
-procedure TFMain.RunMassImport(whatObject : Integer);
+procedure TFMain.RunMassImport(whatObject : Integer; const closeAfterImport : boolean = false);
 begin
   if isIntegrated then begin
     SError('Poniewa¿ uruchomiono funkcje Zasilanie danymi innego systemu, ta funkcja nie jest dostêpna');
@@ -9535,7 +9535,12 @@ begin
   else
     FMassImport.PC.ActivePageIndex := 1;
 
-  FMassImport.ShowModal;
+  FMassImport.closeAfterImport := closeAfterImport;
+  try
+    FMassImport.ShowModal;
+  finally
+    FMassImport.closeAfterImport := false;
+  end;
 end;
 
 

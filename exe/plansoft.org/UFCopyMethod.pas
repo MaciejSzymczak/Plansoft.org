@@ -68,7 +68,7 @@ end;
 
 procedure TFCopyMethod.BImportClick(Sender: TObject);
 begin
-  FMain.RunMassImport(6); // U³o¿ony rozk³ad zajêæ
+  FMain.RunMassImport(6, true); // U³o¿ony rozk³ad zajêæ; po imporcie okno importu siê zamyka
 end;
 
 procedure TFCopyMethod.BDeleteClick(Sender: TObject);

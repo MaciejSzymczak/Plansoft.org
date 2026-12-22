@@ -324,7 +324,9 @@ begin
           rows[cnt].txt[12] := FieldByName('DESC4').AsString;
           if FieldByName('FILL').IsNull then rows[cnt].fill := 100
                                         else rows[cnt].fill := FieldByName('FILL').AsInteger;
-          rows[cnt].colour  := FieldByName('COLOUR').Value;
+          // 2026-12: liczba ca³kowita - NUMBER z Oracle przychodzi przez ADO jako waluta i Excel pokazywa³ "0 z³"
+          if FieldByName('COLOUR').IsNull then rows[cnt].colour := Null
+                                          else rows[cnt].colour := FieldByName('COLOUR').AsInteger;
           inc(cnt);
         end;
         inc(n);
@@ -378,6 +380,7 @@ begin
       ws.Range['A1', 'N' + lastRow].Value := data;
       progress(85);
       ws.Range['A2', 'A' + lastRow].NumberFormat := dateFmt;
+      ws.Range['M2', 'N' + lastRow].NumberFormat := '0'; // Wype³nienie, Kolor: zwyk³e liczby (nie waluta)
       ws.Range['A1', 'N1'].Font.Bold := true;
       ws.Range['A1', 'N' + lastRow].Columns.AutoFit;
       if ws.Range['F1'].ColumnWidth > 70 then ws.Range['F1'].ColumnWidth := 70;

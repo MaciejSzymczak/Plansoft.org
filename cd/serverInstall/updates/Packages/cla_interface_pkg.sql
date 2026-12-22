@@ -7,6 +7,11 @@ create or replace package cla_interface_pkg is
    |*         Brakujący wykładowcy, grupy, sale, przedmioty i formy są tworzone.
    |*         Nie zatwierdza transakcji (commit / rollback - program, rollback = uruchomienie testowe).
    |*         Wiersz identyczny z istniejącymi zajęciami (ponowny import) jest pomijany (status DUP), a nie zgłaszany jako konflikt.
+   |*         2026-12: gdy takie zajęcia już są, ale opisy (Info dla studentów / planistów, Opis 3, Opis 4), wypełnienie
+   |*         lub kolor w pliku są inne - są one zapisywane w tych zajęciach (status UPD; plik z Zapisz rozkład zajęć w Excel
+   |*         można poprawić i zaimportować ponownie). Zajęć, których użytkownik nie może zmieniać, import nie zmienia (ERR):
+   |*         może je zmieniać właściciel i członkowie jego zespołu (Planiści | Mój zespół = PLANNERS.PARENT właściciela,
+   |*         jak UUtilities.isOwner w programie; zamiast roli wybranej w programie - każda rola użytkownika z ROL_PLA).
    |* exportName: nazwa obiektu do pliku (Dane | Zapisz rozkład zajęć w Excel), którą import rozpozna jako ten sam obiekt.
    |* Kolumny opcjonalne: Opis 3, Opis 4, Wypełnienie (10, 20, ... 100; puste = 100), Kolor (liczba jak CLASSES.COLOUR; puste = brak).
    |* matchForDelete / getDeleteReport: Usuń rozkład (plik w tym samym formacie) - wiersz pliku -> istniejące zajęcia (cla_id);
@@ -679,6 +684,28 @@ create or replace package body cla_interface_pkg is
     end;
 
     -----------------------------------------------------------------------------------------------------------------------------
+    -- 2026-12: czy użytkownik może zmieniać zajęcia o właścicielach powners ("A;B") - jak UUtilities.isOwner / isOwnerSupervisor:
+    -- jest jednym z właścicieli albo jest (sam lub przez swoją rolę z ROL_PLA) w zespole właściciela (PLANNERS.PARENT, "Mój zespół")
+    function canEditClass(powners varchar2) return boolean is
+      o   varchar2(255);
+      cnt number;
+    begin
+      for i in 1 .. rcount(nvl(powners, ' '), '[^;]+') loop
+        o := upper(trim(regexp_substr(powners, '[^;]+', 1, i)));
+        if o = user then return true; end if;
+        select count(*) into cnt
+          from planners p
+         where upper(p.name) = o
+           and (instr(';' || upper(p.parent) || ';', ';' || user || ';') > 0
+                or exists (select 1 from planners r, rol_pla rp, planners u
+                            where u.name = user and rp.pla_id = u.id and r.id = rp.rol_id
+                              and instr(';' || upper(p.parent) || ';', ';' || upper(r.name) || ';') > 0));
+        if cnt > 0 then return true; end if;
+      end loop;
+      return false;
+    end;
+
+    -----------------------------------------------------------------------------------------------------------------------------
     procedure import is
       vday    date;
       vhour   number;
@@ -695,6 +722,20 @@ create or replace package body cla_interface_pkg is
       cnt     number;
       before_ number;
       k       varchar2(400);
+      claDup  number;
+      changed varchar2(400);
+      vd1     varchar2(1000);
+      vd2     varchar2(1000);
+      vd3     varchar2(1000);
+      vd4     varchar2(1000);
+
+      procedure diff(pold varchar2, pnew varchar2, pname varchar2) is
+      begin
+        -- (null = 'x' is null, not false - hence the explicit null tests)
+        if (pold is null and pnew is not null) or (pold is not null and pnew is null) or pold <> pnew then
+          changed := xxmsz_tools.merge(changed, pname, ', ');
+        end if;
+      end;
     begin
       g_created.delete;
       select max(id) into g_pla_id from planners where name = user;
@@ -738,8 +779,36 @@ create or replace package body cla_interface_pkg is
           vsub := case when trim(rec.sub_txt) is not null then subjectId(rec.sub_txt) end;
           vfor := formId(rec.for_txt, case when vsub is null then 'R' else 'C' end);
 
-          if identicalExists(vday, vhour, vsub, vfor, lecIds, groIds, romIds) then
-            raise_application_error(-20501, 'Pominięto - takie zajęcia już są w rozkładzie');
+          claDup := identicalId(vday, vhour, vsub, vfor, lecIds, groIds, romIds);
+          if claDup is not null then
+            -- 2026-12: takie zajęcia już są - opisy, wypełnienie i kolor z pliku (także puste) są w nich zapisywane
+            vd1 := substrb(rec.desc1, 1, 200);
+            vd2 := substrb(rec.desc2, 1, 200);
+            vd3 := substrb(rec.desc3, 1, 100);
+            vd4 := substrb(rec.desc4, 1, 100);
+            changed := null;
+            for c in (select desc1, desc2, desc3, desc4, fill, colour, owner from classes where id = claDup) loop
+              diff(c.desc2, vd2, 'Info dla studentów');
+              diff(c.desc1, vd1, 'Info dla planistów');
+              diff(c.desc3, vd3, 'Opis 3');
+              diff(c.desc4, vd4, 'Opis 4');
+              diff(to_char(c.fill), to_char(vfill), 'Wypełnienie');
+              diff(to_char(c.colour), to_char(vcolour), 'Kolor');
+              if changed is not null and not canEditClass(c.owner) then
+                fail('Takie zajęcia już są w rozkładzie, ale ich opisów nie zmieniono (' || changed ||
+                     ') - zajęcia należą do planisty ' || c.owner || ', a Ty nie jesteś w jego zespole (Planiści | Mój zespół)');
+              end if;
+            end loop;
+            if changed is null then
+              raise_application_error(-20501, 'Pominięto - takie zajęcia już są w rozkładzie');
+            end if;
+            update classes
+               set desc1 = vd1, desc2 = vd2, desc3 = vd3, desc4 = vd4, fill = vfill, colour = vcolour, last_updated_by = user
+             where id = claDup;
+            update cla_interface
+               set status = 'UPD', message = 'Zaktualizowano: ' || changed, day = vday, hour = vhour, cla_id = claDup
+             where rowid = rec.rid;
+            goto next_row;
           end if;
           checkConflicts(vday, vhour, lecIds, groIds, romIds);
 
@@ -786,6 +855,7 @@ create or replace package body cla_interface_pkg is
               update cla_interface set status = 'ERR', message = m, day = vday where rowid = rec.rid;
             end;
         end;
+        <<next_row>>
         vday := null;
       end loop;
 
@@ -831,6 +901,7 @@ create or replace package body cla_interface_pkg is
       rok  number;
       rerr number;
       rdup number;
+      rupd number;
       k    varchar2(400);
       procedure w(s varchar2) is
       begin
@@ -838,8 +909,9 @@ create or replace package body cla_interface_pkg is
       end;
     begin
       dbms_lob.createtemporary(res, true, dbms_lob.session);
-      select count(case when status = 'OK' then 1 end), count(case when status = 'ERR' then 1 end), count(case when status = 'DUP' then 1 end)
-        into rok, rerr, rdup
+      select count(case when status = 'OK' then 1 end), count(case when status = 'ERR' then 1 end), count(case when status = 'DUP' then 1 end),
+             count(case when status = 'UPD' then 1 end)
+        into rok, rerr, rdup, rupd
         from cla_interface where created_by = user;
 
       w(htmlHead('Import rozkładu zajęć: wyniki', 'Ułożony rozkład zajęć: import z pliku Excel'));
@@ -848,12 +920,24 @@ create or replace package body cla_interface_pkg is
       end if;
       w('<div class="cards"><div class="card ok"><b>' || rok || '</b>zaimportowanych zajęć</div>'||
         '<div class="card err"><b>' || rerr || '</b>wierszy z błędami (pominiętych)</div>'||
+        '<div class="card ok"><b>' || rupd || '</b>zaktualizowanych zajęć (opisy, wypełnienie, kolor)</div>'||
         '<div class="card dup"><b>' || rdup || '</b>pominiętych - już są w rozkładzie</div>'||
         '<div class="card new"><b>' || g_created.count || '</b>utworzonych obiektów</div></div>');
 
       if rerr > 0 then
         w('<h2>Wiersze, których nie zaimportowano</h2><table><tr><th>Wiersz</th><th>Błąd</th><th>Data</th><th>Godzina</th><th>Wykładowca</th><th>Grupa</th><th>Sala</th><th>Przedmiot</th><th>Forma</th><th>Właściciel</th></tr>');
         for rec in (select * from cla_interface where created_by = user and status = 'ERR' order by line_no) loop
+          w('<tr><td>' || rec.line_no || '</td><td class="msg">' || h(rec.message) ||
+            '</td><td>' || h(nvl(to_char(rec.day, 'YYYY-MM-DD'), rec.day_txt)) || '</td><td>' || h(rec.hour_txt) ||
+            '</td><td>' || h(rec.lec_txt) || '</td><td>' || h(rec.gro_txt) || '</td><td>' || h(rec.rom_txt) ||
+            '</td><td>' || h(rec.sub_txt) || '</td><td>' || h(rec.for_txt) || '</td><td>' || h(rec.owner_txt) || '</td></tr>' || chr(10));
+        end loop;
+        w('</table>');
+      end if;
+
+      if rupd > 0 then
+        w('<h2>Zaktualizowane zajęcia</h2><table><tr><th>Wiersz</th><th>Zmiana</th><th>Data</th><th>Godzina</th><th>Wykładowca</th><th>Grupa</th><th>Sala</th><th>Przedmiot</th><th>Forma</th><th>Właściciel</th></tr>');
+        for rec in (select * from cla_interface where created_by = user and status = 'UPD' order by line_no) loop
           w('<tr><td>' || rec.line_no || '</td><td class="msg">' || h(rec.message) ||
             '</td><td>' || h(nvl(to_char(rec.day, 'YYYY-MM-DD'), rec.day_txt)) || '</td><td>' || h(rec.hour_txt) ||
             '</td><td>' || h(rec.lec_txt) || '</td><td>' || h(rec.gro_txt) || '</td><td>' || h(rec.rom_txt) ||
@@ -877,7 +961,8 @@ create or replace package body cla_interface_pkg is
       end if;
       if rdup > 0 then
         w('<p>Wiersze pominięte jako już istniejące (np. przy ponownym imporcie tego samego pliku) to zajęcia o tym samym terminie, '||
-          'przedmiocie, formie oraz tym samym komplecie wykładowców, grup i sal. Nie są błędem i nie zostały zaimportowane drugi raz.</p>');
+          'przedmiocie, formie oraz tym samym komplecie wykładowców, grup i sal, z takimi samymi opisami, wypełnieniem i kolorem. '||
+          'Nie są błędem i nie zostały zaimportowane drugi raz.</p>');
       end if;
       w('</body></html>');
       return res;

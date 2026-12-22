@@ -43,6 +43,8 @@ type
     procedure SaveReport(const sqlText, fileName : string);
     procedure showImportPage;
   public
+    // 2026-12: okno otwarte z Kopiowanie rozk³adu zajêæ - po udanym imporcie u³o¿onego rozk³adu zamyka siê (FMain.RunMassImport)
+    closeAfterImport : boolean;
     procedure TT_Interface_Import(deleteExistingPlan : string);
     procedure DeleteTimetable;
   end;
@@ -888,9 +890,10 @@ begin
   if not testRun then fmain.deepRefreshImmediate('ImportTimetable');
   ExecuteFile(reportFile, '', '', SW_SHOWMAXIMIZED);
   if not testRun then Info('Import zakoñczony. Wynik importu jest w raporcie.'+cr+cr+restartHint);
+  if (not testRun) and closeAfterImport then ModalResult := mrOk;
 end;
 
-// Kopiowanie rozk³adu zajêæ | 3. Usuñ rozk³ad zajêæ wed³ug pliku: usuwa zajêcia zapisane w pliku w formacie "U³o¿ony rozk³ad zajêæ"
+// Kopiowanie rozk³adu zajêæ | 2. Usuñ rozk³ad zajêæ wed³ug pliku: usuwa zajêcia zapisane w pliku w formacie "U³o¿ony rozk³ad zajêæ"
 // (np. przed chwil¹ pobranym do nowego miejsca - przeniesienie zajêæ). Wiersz pliku = zajêcia o tym samym terminie, przedmiocie,
 // formie oraz komplecie wyk³adowców, grup i sal (cla_interface_pkg.matchForDelete).
 // Uprawnienia jak przy rêcznym usuwaniu (UUtilities.DeleteClass): prawo usuwania zajêæ, w³aœciciel zajêæ (tak¿e prze³o¿ony -

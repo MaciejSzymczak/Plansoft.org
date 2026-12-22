@@ -4,6 +4,9 @@ inherited FMessageBox: TFMessageBox
   Width = 988
   ActiveControl = BClose
   Caption = 'Informacja'
+  KeyPreview = True
+  OnActivate = FormActivate
+  OnKeyDown = FormKeyDown
   PixelsPerInch = 96
   TextHeight = 14
   inherited Status: TPanel
