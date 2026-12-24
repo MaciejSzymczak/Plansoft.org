@@ -55,6 +55,7 @@ function savePrefs() {
     periodId: state.period && state.period.id, active: state.active, roleId: state.me && state.me.roleId,
     layout: state.layout, summary: state.summary, legend: state.legend, legendTab: state.legendTab, suppress: state.suppress,
     free: state.free, freeOpts: state.freeOpts, fav: state.fav,
+    weekSync: state.weekSync, weekSyncAsked: state.weekSyncAsked,
   };
   if (state.defaults) for (const t of ['SUB', 'FOR']) p[t] = state.defaults[t].items;
   for (const t of 'LGS') p[t] = state.fields[t] ? state.fields[t].items : [];   // przedmiot - w p.SUB (state.defaults)
@@ -242,6 +243,8 @@ function initFields() {
   state.free = { L: { on: false, mode: 'all', cnt: '6,7,8' }, G: { on: false, mode: 'all', cnt: '6,7,8' }, S: { on: false, mode: 'all', cnt: '6,7,8' }, ...(prefs.free || {}) };
   state.freeOpts = { respect: false, groups: false, ...(prefs.freeOpts || {}) };
   state.fav = prefs.fav || 'off';
+  state.weekSync = !!prefs.weekSync;               // jak parametr WEEK_SYNC w Delphi
+  state.weekSyncAsked = prefs.weekSyncAsked || '';  // dzień ostatniego pytania o włączenie (askWeekSyncOnceADay)
   const search = (type, q) => api(`objects/${type}?q=${encodeURIComponent(q)}${type === 'FOR' ? '&kind=C' : ''}`);
   $$('.selectors .chips[data-type=L], .selectors .chips[data-type=G], .selectors .chips[data-type=S]').forEach(el => {
     const f = new ChipField(el, {
@@ -528,7 +531,45 @@ function paintWeekNav(week) {
   $('#weekLabel').textContent = `Tydzień ${fmt(week)} – ${fmt(isoAddDays(week, 6))}`;
   $('#weekPrev').disabled = week <= first;
   $('#weekNext').disabled = week >= last;
+  paintWeekSync();
 }
+
+// --- synchronizacja tygodni (przycisk WeekSync w układzie tygodnia; serwer: lib/weekSync.js): dodanie, edycja,
+//     usunięcie, operacje grupowe, przesunięcie i kopia zajęć w bieżącym tygodniu są powtarzane w pozostałych widocznych
+//     tygodniach okresu (ATTRIBS_13) - bez względu na to, co w nich jest; wszystko albo nic -----------------------------
+const otherVisibleWeeks = () => (state.period && state.week
+  ? periodWeeks(state.period).filter(w => w.visible && new Date(w.monday).toISOString().slice(0, 10) !== state.week).length : 0);
+// parametr żądania: synchronizacja włączona w układzie tygodniowym wykładowców / grup / sal (weekSyncActive)
+const syncParam = () => (state.weekSync && state.week && ['L', 'G', 'S'].includes(state.active) ? { week: state.week, type: state.active } : undefined);
+function paintWeekSync() {
+  const b = $('#weekSyncButton');
+  const on = !!syncParam();
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+}
+function setWeekSync(on) {
+  if (on && !otherVisibleWeeks()) {
+    paintWeekSync();
+    return flashTitle('Ten tydzień nie ma innych widocznych tygodni, z którymi można synchronizować zmiany (Okresy - Widoczność tygodni).', true);
+  }
+  state.weekSync = on;
+  savePrefs();
+  paintWeekSync();
+  flashTitle(on ? 'Wszystkie Twoje zmiany będą synchronizowane z innymi widocznymi tygodniami. Aby wyłączyć synchronizowanie, naciśnij ponownie przycisk „Synchronizacja tygodni”.'
+    : 'Synchronizacja tygodni wyłączona - zmiany dotyczą tylko bieżącego tygodnia.');
+}
+$('#weekSyncButton').addEventListener('click', () => setWeekSync(!state.weekSync));
+// układ tygodniowy bez synchronizacji: przy dodawaniu / edycji zajęć raz dziennie pytanie o jej włączenie
+function askWeekSyncOnceADay() {
+  if (!state.week || state.weekSync || !['L', 'G', 'S'].includes(state.active)) return;
+  const today = new Date().toISOString().slice(0, 10);
+  if (state.weekSyncAsked === today || !otherVisibleWeeks()) return;
+  state.weekSyncAsked = today;
+  savePrefs();
+  if (confirm('Czy chcesz aby zmiany były synchronizowane z innymi tygodniami?')) setWeekSync(true);
+}
+// dopisek do komunikatu: ile zajęć zmieniono w pozostałych tygodniach
+const syncNote = r => (r && r.weeks ? ` (synchronizacja tygodni: ${r.synced || 0} w pozostałych tygodniach)` : '');
 $('#gridWrap').addEventListener('gridweek', e => (state.week ? showSemester(e.detail.obj) : showWeek(e.detail.monday)));
 $('#weekPrev').addEventListener('click', () => showWeek(isoAddDays(state.week, -7)));
 $('#weekNext').addEventListener('click', () => showWeek(isoAddDays(state.week, 7)));
@@ -707,7 +748,7 @@ const addClassDialog = new AddClassDialog({
   onAdded: r => {
     loadClasses();
     const n = r.count;
-    flashTitle(`${r.edited ? 'Zapisano' : 'Dodano'} ${n} ${plural(n, 'zajęcie', 'zajęcia', 'zajęć')}` + (r.replaced ? `, usunięto kolidujących: ${r.replaced}` : '') + (r.warning ? ` – ${r.warning}` : ''));
+    flashTitle(`${r.edited ? 'Zapisano' : 'Dodano'} ${n} ${plural(n, 'zajęcie', 'zajęcia', 'zajęć')}` + (r.replaced ? `, usunięto kolidujących: ${r.replaced}` : '') + syncNote(r) + (r.warning ? ` – ${r.warning}` : ''));
   },
 });
 const gridSelection = () => ($('#gridWrap').getSelection ? $('#gridWrap').getSelection() : []);
@@ -718,6 +759,7 @@ function openAddClass(spl) {
   if (subjectView()) return readOnlyMsg();
   const cells = gridSelection();
   if (!cells.length || !state.period || !canInsert()) return;
+  askWeekSyncOnceADay();
   const prefill = {};
   for (const t of 'LGS') {
     const items = state.fields[t] ? state.fields[t].items : [];
@@ -738,6 +780,7 @@ function openAddClass(spl) {
     form: spl ? { id: spl.forId, name: spl.form } : state.defaults.FOR.items[0],
     hours: state.period.hours.map(h => ({ no: h.no, label: h.caption || String(h.no) })),
     pickSpl: state.spl.enabled ? pickSplItems : null,
+    sync: syncParam(),
   });
 }
 
@@ -834,6 +877,7 @@ function openEditClass(td, chosen) {
   if (!chosen && !groupClass && cellIds.length > 1) return pickClass(cellIds, c => openEditClass(td, c));
   const c = chosen || groupClass || state.classData.classes.find(x => String(x.id) === cellIds[0]);
   if (!c) return;
+  askWeekSyncOnceADay();
   // wybrane zajęcie: w zaznaczeniu edytowane tylko zajęcia tych samych obiektów (tego samego wykładowcy / grupy / sali),
   // pojedyncza komórka - tylko wybrane zajęcie
   const idsField = { L: 'lecIds', G: 'groIds', S: 'romIds' }[state.active];
@@ -850,6 +894,7 @@ function openEditClass(td, chosen) {
       ids: editIds, kind: c.formKind === 'R' ? 'R' : 'C', fill: c.fill, colour: c.colours.CLASS || null,
       owner: c.owner, createdBy: c.createdBy, desc: c.desc,
     },
+    sync: syncParam(),
   });
 }
 // okno "Które zajęcie chcesz edytować?": przyciski z nazwami wykładowców / grup / sal (wg aktywnego pola) i przedmiotem
@@ -918,9 +963,9 @@ async function deleteSelected() {
   if (!ids.length) return flashTitle('Zaznacz zajęcia do usunięcia.', true);
   if (!canDelete()) return flashTitle('Nie możesz usuwać zajęć.', true);
   let r;
-  try { r = await withProgress($('#gridWrap'), 'Usuwanie zajęć…', () => api('classes/delete', { ids }), [], 150); } catch (e) { if (e.message !== '401') flashTitle(e.message, true); loadClasses(); return; }
+  try { r = await withProgress($('#gridWrap'), 'Usuwanie zajęć…', () => api('classes/delete', { ids, period: state.period.id, sync: syncParam() }), [], 150); } catch (e) { if (e.message !== '401') flashTitle(e.message, true); loadClasses(); return; }
   loadClasses();
-  flashTitle(`Usunięto ${r.count} ${plural(r.count, 'zajęcie', 'zajęcia', 'zajęć')}`);
+  flashTitle(`Usunięto ${r.count} ${plural(r.count, 'zajęcie', 'zajęcia', 'zajęć')}` + syncNote(r));
 }
 
 // --- przesuwanie / kopiowanie zajęć: przeciąganie (gridmove) i schowek (Ctrl+C / Ctrl+X / Ctrl+V) ------
@@ -933,14 +978,14 @@ async function runMove({ moves, copy, valid, newSelection }, after) {
   const run = async confirm => {
     let r;
     try {
-      r = await withProgress($('#gridWrap'), 'Przenoszenie zajęć…', () => api('classes/move', { period: state.period.id, moves: moves.map(m => ({ id: m.id, date: m.date, hour: m.hour })), copy, confirm }), [], 150);
+      r = await withProgress($('#gridWrap'), 'Przenoszenie zajęć…', () => api('classes/move', { period: state.period.id, moves: moves.map(m => ({ id: m.id, date: m.date, hour: m.hour })), copy, confirm, sync: syncParam() }), [], 150);
     } catch (err) {
       if (err.message !== '401') flashTitle(err.message, true);
       return;
     }
     if (r.status === 'conflicts') {
       openConflicts(moveConflicts, {
-        newTitle: copy ? 'Kopiowane zajęcia' : 'Przesuwane zajęcia',
+        newTitle: (copy ? 'Kopiowane zajęcia' : 'Przesuwane zajęcia') + (syncParam() ? ' (także w pozostałych widocznych tygodniach)' : ''),
         newRows: r.moving.map(m => [`${m.day} (z ${m.from})`, String(m.hour), m.lecturers, m.groups, m.rooms, '', '', m.owner]),
         conflicts: r.conflicts, canDelete: r.canDelete, onContinue: () => run(true),
       });
@@ -950,7 +995,7 @@ async function runMove({ moves, copy, valid, newSelection }, after) {
     if (after) after();
     loadClasses();
     const n = r.count;
-    if (n) flashTitle(`${copy ? 'Skopiowano' : 'Przesunięto'} ${n} ${plural(n, 'zajęcie', 'zajęcia', 'zajęć')}` + (r.replaced ? `, usunięto kolidujących: ${r.replaced}` : ''));
+    if (n) flashTitle(`${copy ? 'Skopiowano' : 'Przesunięto'} ${n} ${plural(n, 'zajęcie', 'zajęcia', 'zajęć')}` + (r.replaced ? `, usunięto kolidujących: ${r.replaced}` : '') + syncNote(r));
   };
   run(false);
 }
@@ -1082,10 +1127,10 @@ async function modifySelected(op, value, extra = {}) {
   const ids = selectedClassIds();
   if (!ids.length) return flashTitle('Zaznacz zajęcia.', true);
   let r;
-  try { r = await withProgress($('#gridWrap'), 'Zmienianie zajęć…', () => api('classes/modify', { ids, op, value, ...extra }), [], 150); }
+  try { r = await withProgress($('#gridWrap'), 'Zmienianie zajęć…', () => api('classes/modify', { ids, op, value, ...extra, period: state.period.id, sync: syncParam() }), [], 150); }
   catch (e) { if (e.message !== '401') flashTitle(e.message, true); loadClasses(); return; }
   loadClasses();
-  flashTitle(r.count ? `Zmieniono ${r.count} ${plural(r.count, 'zajęcie', 'zajęcia', 'zajęć')}` + (r.removed ? `, usunięto zajęć bez wykładowców, grup i zasobów: ${r.removed}` : '') : 'Bez zmian.');
+  flashTitle(r.count ? `Zmieniono ${r.count} ${plural(r.count, 'zajęcie', 'zajęcia', 'zajęć')}` + (r.removed ? `, usunięto zajęć bez wykładowców, grup i zasobów: ${r.removed}` : '') + syncNote(r) : 'Bez zmian.');
 }
 const objSearch = type => q => api(`objects/${type}?q=${encodeURIComponent(q)}`);
 const plannerSearch = q => api(`lookup/PLANNER?q=${encodeURIComponent(q)}`).then(rows => rows.map(r => ({ id: r.name, name: r.name })));

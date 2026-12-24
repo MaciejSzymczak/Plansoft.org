@@ -94,6 +94,7 @@ uses
   UFBrowseRES_PLA_HISTORY in 'UFBrowseRES_PLA_HISTORY.pas' {FBrowseRES_PLA_HISTORY},
   UFActionTree in 'UFActionTree.pas' {FActionTree},
   UFCellLayout in 'UFCellLayout.pas' {FCellLayout},
+  UTabsRegistry in 'UTabsRegistry.pas',
   UFSalectDaysOfWeek in 'UFSalectDaysOfWeek.pas' {FSelectDaysOfWeek},
   UFSharing in 'UFSharing.pas' {FSharing},
   UFLegendNavigation in 'UFLegendNavigation.pas' {FLegendNavigation},

@@ -572,6 +572,9 @@ dialog.perm-sub[open].wide { display: flex; flex-direction: column; }
 button.see-avail.on { background: #e00000; border-color: #b00000; color: #ffffff; animation: see-avail-blink 1.4s steps(1) infinite; }
 @keyframes see-avail-blink { 50% { background: #ff8080; border-color: #e06060; } }
 @media (prefers-reduced-motion: reduce) { button.see-avail.on { animation: none; } }
+/* synchronizacja tygodni (WeekSync): włączona - przycisk wciśnięty; napis w oknie zajęcia (WeekSyncInfo) */
+button.week-sync.on { background: #c00000; border-color: #900000; color: #ffffff; }
+.ac-sync { margin: 0 0 6px; color: #c00000; font-weight: 700; }
 
 /* --- okno narzędzi przy siatce (FToolWindow) i menu podręczne (TPopupMenu) - wygląd jak w Delphi --- */
 .tool-window {

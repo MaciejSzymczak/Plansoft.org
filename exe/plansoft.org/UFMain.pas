@@ -1186,6 +1186,7 @@ type
     function  weekSyncActive : boolean;
     function  weekSyncDays(day, hour : integer) : TDayList;
     function  weekSyncSiblings(const aClass : TClass_) : TClassArray;
+    function  weekSyncCounterparts(const aClass : TClass_) : TClassArray;
     function  weekSyncBatchBegin : boolean;
     procedure weekSyncBatchEnd(autoSaverWasEnabled : boolean);
     procedure askWeekSyncOnceADay;
@@ -2190,6 +2191,11 @@ var t : integer;
 begin
  childId := ExtractWord(1,childId,[';']); // get first from the list
 
+ // 2026-12: bufor nale¿y do okresu. Gdy siatka jest budowana, zanim bufor dosta³ bie¿¹cy okres (zmiana okresu czeka na
+ // DeepRefreshDelayed, a w miêdzyczasie BuildCalendar z innego pola), najpierw bie¿¹cy okres - inaczej b³¹d
+ // "You must call TClassByChildCache.init" (bufor za³adowany dla okresu 0)
+ if PER_ID <> StringToInt(fmain.conPeriod.Text) then reset(StringToInt(fmain.conPeriod.Text), bool_NOTreloadFromDatbase);
+
  //2018.02.22
  if childId='' then begin
      Status := ClassNotFound;
@@ -2276,6 +2282,11 @@ begin
  dGeneralDebug := '';
  childId := ExtractWord(1,childId,[';']); // get first from the list
 
+ // 2026-12: bufor nale¿y do okresu. Gdy siatka jest budowana, zanim bufor dosta³ bie¿¹cy okres (zmiana okresu czeka na
+ // DeepRefreshDelayed, a w miêdzyczasie BuildCalendar z innego pola), najpierw bie¿¹cy okres - inaczej b³¹d
+ // "You must call TClassByChildCache.init" (bufor za³adowany dla okresu 0)
+ if PER_ID <> StringToInt(fmain.conPeriod.Text) then reset(StringToInt(fmain.conPeriod.Text), bool_NOTreloadFromDatbase);
+
  //2018.02.22
  if childId='' then begin
      Status := ClassNotFound;
@@ -2351,6 +2362,11 @@ procedure TClassByResCaches.GetClass(TS : TTimeStamp; Zajecia: Integer; childId 
 var t : integer;
 begin
  childId := ExtractWord(1,childId,[';']); // get first from the list
+
+ // 2026-12: bufor nale¿y do okresu. Gdy siatka jest budowana, zanim bufor dosta³ bie¿¹cy okres (zmiana okresu czeka na
+ // DeepRefreshDelayed, a w miêdzyczasie BuildCalendar z innego pola), najpierw bie¿¹cy okres - inaczej b³¹d
+ // "You must call TClassByChildCache.init" (bufor za³adowany dla okresu 0)
+ if PER_ID <> StringToInt(fmain.conPeriod.Text) then reset(StringToInt(fmain.conPeriod.Text), bool_NOTreloadFromDatbase);
 
  if childId='' then begin
      Status := ClassNotFound;
@@ -4024,7 +4040,7 @@ Var xp, yp           : Integer;
       siblings := nil;
       DBGetClassByClassId(IntToStr(classId), status, editedClass);
       if status <> ClassFound then exit;
-      siblings := weekSyncSiblings(editedClass);
+      siblings := weekSyncCounterparts(editedClass);
       for i := 0 to High(siblings) do result := merge(result, IntToStr(siblings[i].id), ';');
     end;
 
@@ -4568,7 +4584,7 @@ Var xp, yp  : Integer;
       i  : integer;
       ok : boolean;
   begin
-    siblings := weekSyncSiblings(aClass);
+    siblings := weekSyncCounterparts(aClass);
     ok := DeleteClass(aClass, -1);
     for i := 0 to High(siblings) do
       if ok then ok := DeleteClass(siblings[i], -1);
@@ -5790,6 +5806,7 @@ begin
   CanShow := True;
   LoadPulpit;
   loginStep('pulpit', 80);
+  FCellLayout.initTabs; // 2026-12: uk³ad komórki z bie¿¹cej zak³adki okna wygl¹du komórki (ma pierwszeñstwo przed pulpitem)
 
   //ConFormChange(nil);
   FCellLayout.refreshLayout;
@@ -7222,6 +7239,7 @@ function TFMain.modifyClass;
      canInsert          : boolean;
      srcWeekObjectId, dstWeekObjectId : integer; // obiekty kolumn Ÿród³owej/docelowej (convertGrid w trybie ConvWeekObjects)
      siblings           : TClassArray; // synchronizacja tygodni: odpowiedniki oldClass w pozosta³ych tygodniach (prepareSiblings)
+     syncTargets        : TDayList;    // synchronizacja tygodni: terminy newClass w pozosta³ych tygodniach (prepareSiblings)
 
 	   // unplugValue('1;2;3;4','4') --> '1;2;3'
 	   // unplugValue('1;2;3;4','3') --> '1;2;4'
@@ -7251,54 +7269,59 @@ function TFMain.modifyClass;
 	   end;
 
 
-    // synchronizacja tygodni: odpowiedniki oldClass w pozosta³ych widocznych tygodniach (tylko zmiany w siatce).
-    // checkTargets (przesuniêcie/kopia): tylko te, których nowy termin - przesuniêty o tyle samo co w bie¿¹cym
-    // tygodniu - mieœci siê w ich tygodniu i nie jest zablokowany dniem wolnym. Wynik: nowe terminy odpowiedników
+    // synchronizacja tygodni (tylko zmiany w siatce): komórki zajêcia w pozosta³ych widocznych tygodniach maj¹
+    // wygl¹daæ tak jak w bie¿¹cym tygodniu - bez wzglêdu na to, co w nich dot¹d by³o (tak¿e gdy by³y puste albo
+    // zawiera³y inne, rêcznie zmienione zajêcia).
+    // siblings    = odpowiedniki oldClass (weekSyncCounterparts): przy zmianie zastêpowane, przy przesuniêciu usuwane;
+    // syncTargets = terminy, w których powstanie newClass: ten sam termin w ka¿dym pozosta³ym tygodniu (bez dni
+    //               wolnych). checkTargets (przesuniêcie/kopia): odpowiednik usuwany tylko wtedy, gdy nowy termin -
+    //               przesuniêty o tyle samo co w bie¿¹cym tygodniu - mieœci siê w jego tygodniu.
+    // Wynik: syncTargets
     function prepareSiblings(checkTargets : boolean) : TDayList;
       var candidates : TClassArray;
-          validDays  : TDayList;
           i, j, targetDay : integer;
-          valid : boolean;
+          valid, known : boolean;
       begin
-        result     := nil;
-        siblings   := nil;
-        candidates := nil;
-        validDays  := nil;
+        siblings    := nil;
+        syncTargets := nil;
+        candidates  := nil;
+        result      := nil;
         if classId <> 'N/A' then exit;
-        candidates := weekSyncSiblings(oldClass);
-        if checkTargets and (Length(candidates) > 0) then validDays := weekSyncDays(newClass.day.Date, newClass.hour);
+        syncTargets := weekSyncDays(newClass.day.Date, newClass.hour);
+        candidates  := weekSyncCounterparts(oldClass);
         for i := 0 to High(candidates) do begin
           targetDay := candidates[i].day.Date + newClass.day.Date - oldClass.day.Date;
-          valid := not checkTargets;
-          for j := 0 to High(validDays) do
-            if validDays[j] = targetDay then valid := true;
+          known := false;
+          for j := 0 to High(syncTargets) do
+            if syncTargets[j] = targetDay then known := true;
+          valid := known or not checkTargets;
           if valid then begin
             SetLength(siblings, Length(siblings) + 1);
             siblings[High(siblings)] := candidates[i];
-            addDay(result, targetDay);
+            // zmiana w miejscu: odpowiednik w dniu wolnym, w którym zajêcia jednak s¹ - zast¹p go jak dot¹d
+            if not known then addDay(syncTargets, targetDay);
           end;
         end;
+        result := syncTargets;
       end;
 
-    // synchronizacja tygodni: powtarza w odpowiednikach zmianê bie¿¹cego tygodnia (oldClass -> newClass), z terminem
-    // przesuniêtym o tyle samo dni. deleteSibling = false dla kopii; asMove: odpowiednik usuwany jak przy
-    // przesuniêciu (wymaga prawa usuwania zajêæ), inaczej jak przy edycji
+    // synchronizacja tygodni: powtarza w pozosta³ych tygodniach zmianê bie¿¹cego tygodnia (oldClass -> newClass).
+    // deleteSibling = false dla kopii; asMove: odpowiednik usuwany jak przy przesuniêciu (wymaga prawa usuwania
+    // zajêæ), inaczej jak przy edycji. Potem newClass w ka¿dym terminie syncTargets - z kontrol¹ konfliktów
     function commitSiblings(deleteSibling, asMove : boolean) : boolean;
       var i : integer;
           target : TClass_;
       begin
         result := false;
-        for i := 0 to High(siblings) do begin
-          target     := newClass;
-          target.id  := siblings[i].id;
-          target.day := dayToTimeStamp(siblings[i].day.Date + newClass.day.Date - oldClass.day.Date);
-          if deleteSibling then begin
+        if deleteSibling then
+          for i := 0 to High(siblings) do
             if asMove then begin if not deleteClass(siblings[i], -1) then exit; end
                       else begin if not deleteClass(siblings[i], siblings[i].id) then exit; end;
-          end;
+        for i := 0 to High(syncTargets) do begin
+          target     := newClass;
+          target.day := dayToTimeStamp(syncTargets[i]);
           if not canInsertClass(target, target.id, dummy) then begin SError(dummy); exit; end;
-          if deleteSibling then begin if not planner_utils_insert_classes(target, pttCombIds, target.id, true) then exit; end
-                           else begin if not planner_utils_insert_classes(target, pttCombIds, -1, true) then exit; end;
+          if not planner_utils_insert_classes(target, pttCombIds, target.id, true) then exit;
         end;
         result := true;
       end;
@@ -7387,11 +7410,12 @@ function TFMain.modifyClass;
 
           answer := fShowConflicts.ShowModal;
           result := (answer <> mrCancel);
-          // tylko usuñ koliduj¹ce zajêcia - przesuwane/kopiowane zajêcie (i jego odpowiedniki) wstawia wywo³uj¹cy;
-          // checkConflictsInsert wstawi³by je drugi raz, a kolejne canInsertClass zg³osi³oby konflikt z t¹ kopi¹
-          if result and (not checkConflicts.Empty) then
-            result := checkConflicts.deleteConflicts;
         end;
+        // tylko usuñ koliduj¹ce zajêcia (tak¿e zawarte w nowym - Completion, np. to samo zajêcie ju¿ zaplanowane
+        // w innym tygodniu) - przesuwane/kopiowane zajêcie (i jego odpowiedniki) wstawia wywo³uj¹cy;
+        // checkConflictsInsert wstawi³by je drugi raz, a kolejne canInsertClass zg³osi³oby konflikt z t¹ kopi¹
+        if result then
+          result := checkConflicts.deleteConflicts;
       end;
 
     // Copy/move (Ctrl+C/Ctrl+X + Ctrl+V, drag, arrows) reuses the resources of an existing class, so the
@@ -12730,6 +12754,7 @@ begin
    FPulpitSelector.FCopy.Checked := false;
  end;
  loadPulpit;
+ FCellLayout.applyActiveTab; // 2026-12: uk³ad komórki z bie¿¹cej zak³adki (ma pierwszeñstwo przed pulpitem)
  //rebuild comboboxes in  FCellLayout
  canShow := false;
  FCellLayout.refreshLayout;
@@ -13786,7 +13811,9 @@ end;
 // ---------------------------------------------------------------------------------------------------------------
 // Synchronizacja tygodni (przycisk WeekSync w uk³adzie tygodnia, zob. UWeekSync): dodanie, edycja, usuniêcie,
 // operacje grupowe, przesuniêcie i kopia zajêæ w bie¿¹cym tygodniu s¹ powtarzane w pozosta³ych widocznych
-// tygodniach okresu - na zasadzie wszystko albo nic.
+// tygodniach okresu - na zasadzie wszystko albo nic. Zmiana trafia do ka¿dego widocznego tygodnia bez wzglêdu na
+// to, co w nim jest: odpowiedniki (weekSyncCounterparts) to wszystko, co zajmuje te same komórki, a nowa wersja
+// zajêcia powstaje tak¿e w tygodniach, w których komórka by³a pusta (z kontrol¹ konfliktów i dni wolnych).
 // ---------------------------------------------------------------------------------------------------------------
 
 procedure TFMain.WeekSyncClick(Sender: TObject);
@@ -13874,6 +13901,58 @@ begin
        and sameIds(sibling.calc_rom_ids, aClass.calc_rom_ids) then begin
       SetLength(result, Length(result) + 1);
       result[High(result)] := sibling;
+    end;
+  end;
+end;
+
+// odpowiedniki zajêcia w pozosta³ych widocznych tygodniach - to, co zmiana w bie¿¹cym tygodniu ma tam zast¹piæ
+// albo usun¹æ: w tym samym dniu tygodnia i godzinie wszystkie zajêcia z komórek zajêcia w bie¿¹cym uk³adzie
+// (te same wyk³adowcy / grupy / zasoby - wg zak³adki), bez wzglêdu na przedmiot, formê i pozosta³e obiekty,
+// a tak¿e zajêcia identyczne (weekSyncSiblings). Dziêki temu zmiana trafia do ka¿dego tygodnia tak¿e wtedy,
+// gdy tygodnie ró¿ni¹ siê rêcznymi zmianami. Bez synchronizacji: pusta lista
+function TFMain.weekSyncCounterparts(const aClass : TClass_) : TClassArray;
+var days : TDayList;
+    dayList, ids, objIds, idList, tableName, colName, newIds : string;
+    t, status : integer;
+    found : TClass_;
+begin
+  result := nil;
+  days   := nil;
+  if not weekSyncActive then exit;
+  result := weekSyncSiblings(aClass);
+  ids := '';
+  for t := 0 to High(result) do ids := merge(ids, IntToStr(result[t].id), ';');
+
+  Case TabViewType.TabIndex Of
+    0:    begin tableName := 'LEC_CLA'; colName := 'LEC_ID'; objIds := aClass.calc_lec_ids; end;
+    1:    begin tableName := 'GRO_CLA'; colName := 'GRO_ID'; objIds := aClass.calc_gro_ids; end;
+    2, 3: begin tableName := 'ROM_CLA'; colName := 'ROM_ID'; objIds := aClass.calc_rom_ids; end;
+  else objIds := '';
+  end;
+  if objIds = '' then exit;
+
+  days := syncWeeks.otherWeekDays(conPeriod.Text, aClass.day.Date, aClass.hour, false);
+  dayList := '';
+  for t := 0 to High(days) do dayList := merge(dayList, TSDateToOracle(dayToTimeStamp(days[t])), ',');
+  if dayList = '' then exit;
+
+  idList := '';
+  for t := 1 to WordCount(objIds, [';']) do
+    idList := merge(idList, IntToStr(StrToIntDef(ExtractWord(t, objIds, [';']), -1)), ',');
+
+  DModule.openSQL('select distinct cla_id from '+tableName+' where '+colName+' in ('+idList+')'+
+                  ' and day in ('+dayList+') and hour = '+IntToStr(aClass.hour));
+  newIds := '';
+  while not DModule.QWork.Eof do begin
+    if not ExistsValue(ids, [';'], DModule.QWork.Fields[0].AsString) then newIds := merge(newIds, DModule.QWork.Fields[0].AsString, ';');
+    DModule.QWork.Next;
+  end;
+  // DBGetClassByClassId korzysta z QWork - dopiero po odczytaniu wszystkich ID
+  for t := 1 to WordCount(newIds, [';']) do begin
+    DBGetClassByClassId(ExtractWord(t, newIds, [';']), status, found);
+    if status = ClassFound then begin
+      SetLength(result, Length(result) + 1);
+      result[High(result)] := found;
     end;
   end;
 end;

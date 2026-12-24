@@ -4,7 +4,10 @@ interface
 
 uses
   Windows, Messages, SysUtils, Variants, Classes, Graphics, Controls, Forms,
-  Dialogs, StdCtrls, ComCtrls, ExtCtrls, Buttons, UFMain, UFormConfig, UCommon;
+  Dialogs, StdCtrls, ComCtrls, ExtCtrls, Buttons, UFMain, UFormConfig, UCommon, UTabsRegistry;
+
+const
+  CellLayoutTabCount = 8; // 2026-12: zak³adki uk³adów komórki (jak zak³adki organizera); 8 - wiêcej nie mieœci siê w oknie
 
 type
   TFCellLayout = class(TFormConfig)
@@ -32,6 +35,7 @@ type
     D8: TComboBox;
     HideTheSameDesc: TCheckBox;
     OneLineDesc: TCheckBox;
+    tcLayouts: TTabControl; // 2026-12: zak³adki 1..8 - osobne uk³ady komórki (UTabsRegistry), zapis w rejestrze
     procedure FormCreate(Sender: TObject);
     procedure cellTimerTimer(Sender: TObject);
     procedure CellColorChange(Sender: TObject);
@@ -54,7 +58,15 @@ type
     procedure HideTheSameDescClick(Sender: TObject);
     procedure OneLineDescClick(Sender: TObject);
   private
-    { Private declarations }
+    Tabs     : TRegistryTabs;
+    Applying : boolean; // ustawianie kontrolek z zak³adki - bez zapisu i bez odœwie¿ania siatki przy ka¿dej zmianie
+    function  layoutText : string;
+    function  defaultLayoutText : string;
+    procedure applyLayoutText(const s : string);
+    procedure saveCurrent;
+    procedure tabEnter(slot : integer);
+    procedure tabLeave(slot : integer);
+    procedure tabsMouseMove(Sender : TObject);
   public
     displayFlag : boolean;
     hideDelay : integer;
@@ -62,6 +74,8 @@ type
     procedure hideCellLayout(immediate : boolean);
     procedure setupWindow;
     procedure refreshLayout;
+    procedure initTabs;       // po zbudowaniu list (buildMenu): zak³adki z rejestru i uk³ad bie¿¹cej zak³adki
+    procedure applyActiveTab; // uk³ad bie¿¹cej zak³adki (np. po wczytaniu pulpitu - zak³adki maj¹ pierwszeñstwo)
   end;
 
 var
@@ -69,9 +83,7 @@ var
 
 implementation
 
-uses UUtilityParent;
-
-const oneLineDescParam = 'CellLayout.OneLine';
+uses UUtilityParent, DM, UFProgramSettings;
 
 
 {$R *.dfm}
@@ -95,10 +107,7 @@ begin
   displayFlag := false;
   self.AlphaBlendValue := 0;
   self.AlphaBlend := true;
-  // W jednej linii: rejestr (HKCU), domyœlnie wy³¹czone; bez OnClick, bo FMain nie jest jeszcze gotowy
-  OneLineDesc.OnClick := nil;
-  OneLineDesc.Checked := GetSystemParam(oneLineDescParam) = '+';
-  OneLineDesc.OnClick := OneLineDescClick;
+  // 2026-12: "W jednej linii" i pozosta³e ustawienia - w zak³adkach (initTabs), nie w parametrze CellLayout.OneLine
 end;
 
 procedure TFCellLayout.cellTimerTimer(Sender: TObject);
@@ -143,6 +152,8 @@ end;
 
 procedure TFCellLayout.CellColorChange(Sender: TObject);
 begin
+ if Applying then exit;
+ saveCurrent;
  Fmain.ColoringChange(sender);
 end;
 
@@ -153,29 +164,39 @@ end;
 
 procedure TFCellLayout.D1Change(Sender: TObject);
 begin
+ if Applying then exit;
  refreshLayout;
+ saveCurrent; // po refreshLayout - opisy ju¿ przesuniête (bez pustych miejsc)
 end;
 
 
 procedure TFCellLayout.ForcedCellWidthChange(Sender: TObject);
 begin
+ if Applying then exit;
+ saveCurrent;
  if fmain.CanBuildCalendar then
    fmain.refreshGrid;
 end;
 
 procedure TFCellLayout.ForcedCellHeightChange(Sender: TObject);
 begin
+ if Applying then exit;
+ saveCurrent;
  if fmain.CanBuildCalendar then
    fmain.refreshGrid;
 end;
 
 procedure TFCellLayout.ForceCellWidthClick(Sender: TObject);
 begin
+ if Applying then exit;
+ saveCurrent;
  refreshLayout;
 end;
 
 procedure TFCellLayout.ForceCellHeightClick(Sender: TObject);
 begin
+ if Applying then exit;
+ saveCurrent;
  refreshLayout;
 end;
 
@@ -277,13 +298,166 @@ end;
 
 procedure TFCellLayout.HideTheSameDescClick(Sender: TObject);
 begin
+ if Applying then exit;
+ saveCurrent;
  refreshLayout;
 end;
 
 procedure TFCellLayout.OneLineDescClick(Sender: TObject);
 begin
- SetSystemParam(oneLineDescParam, iif(OneLineDesc.Checked, '+', '-'));
+ if Applying then exit;
+ saveCurrent;
  refreshLayout;
+end;
+
+// ---------------------------------------------------------------------------------------------------------------
+// 2026-12: zak³adki uk³adów komórki (tcLayouts, UTabsRegistry) - jak zak³adki organizera: klikniêcie - prze³¹czenie
+// uk³adu, dwuklik - nazwa, przeci¹gniêcie - kolejnoœæ. Rejestr: HKCU\SOFTWARE\Software Factory\<program>\CellLayout,
+// uk³ad zak³adki: LayoutN = 'COLOR=kod|D=kod1,kod2,...|HIDE=+|ONELINE=-|FW=-|FH=-|FWV=5|FHV=5' (kody pozycji list,
+// nie numery - numery zale¿¹ od liczby kategorii zasobów). Ka¿da zmiana w oknie zapisuje siê w bie¿¹cej zak³adce.
+// Zak³adka bez zapisanego uk³adu - uk³ad domyœlny (defaultLayoutText), taki sam dla wszystkich zak³adek.
+// Zak³adki maj¹ pierwszeñstwo przed ustawieniami komórki zapisanymi w pulpicie.
+// ---------------------------------------------------------------------------------------------------------------
+
+function codeOf(cb : TComboBox) : string;
+begin
+  result := '';
+  if (cb.ItemIndex < 0) or (cb.Items.Objects[cb.ItemIndex] = nil) then exit;
+  result := getCode(cb);
+end;
+
+function boolText(b : boolean) : string;
+begin
+  if b then result := '+' else result := '-';
+end;
+
+function TFCellLayout.layoutText : string;
+var d : array[1..8] of TComboBox;
+    i : integer;
+    codes : string;
+begin
+  d[1] := D1; d[2] := D2; d[3] := D3; d[4] := D4; d[5] := D5; d[6] := D6; d[7] := D7; d[8] := D8;
+  codes := '';
+  for i := 1 to 8 do begin
+    if codeOf(d[i]) = 'NONE' then break;
+    codes := merge(codes, codeOf(d[i]), ',');
+  end;
+  result := 'COLOR=' + codeOf(CellColor) + '|D=' + codes +
+            '|HIDE=' + boolText(HideTheSameDesc.Checked) + '|ONELINE=' + boolText(OneLineDesc.Checked) +
+            '|FW=' + boolText(ForceCellWidth.Checked) + '|FH=' + boolText(ForceCellHeight.Checked) +
+            '|FWV=' + IntToStr(ForcedCellWidth.Position) + '|FHV=' + IntToStr(ForcedCellHeight.Position);
+end;
+
+// domyœlny uk³ad: kolorowanie - przedmiot; opisy: przedmiot + forma (skrót), wyk³adowca (skrót), grupa, sala,
+// informacja dla studentów; ukryj takie same opisy - tak; w jednej linii - nie; sta³a szerokoœæ / wysokoœæ - nie
+function TFCellLayout.defaultLayoutText : string;
+var room, info, s : string;
+    i, n : integer;
+begin
+  // sala: kategoria zasobów sal (RESOURCE_CATEGORY_ID0), a gdy jej nie ma na liœcie - pozycja o nazwie "Sal...",
+  // w ostatecznoœci "Zasoby - wszystkie"
+  room := '';
+  if getItemIndex(D1, dmodule.pResCatId0) >= 0 then room := dmodule.pResCatId0;
+  if room = '' then
+    for i := 0 to D1.Items.Count - 1 do
+      if (D1.Items.Objects[i] <> nil) and (Pos('SAL', AnsiUpperCase(D1.Items[i])) = 1) then begin
+        room := getCode(D1, i);
+        break;
+      end;
+  if room = '' then room := 'ALL_RES';
+  // informacja dla studentów: opis zajêæ (DESC1..4), którego nazwa zawiera "info" albo "student"
+  info := '';
+  for n := 1 to 4 do begin
+    s := AnsiUpperCase(FProgramSettings.getClassDescPlural(n));
+    if (info = '') and (s <> '') and ((Pos('INFO', s) > 0) or (Pos('STUDENT', s) > 0)) then info := 'DESC' + IntToStr(n);
+  end;
+  result := 'COLOR=S|D=SF,L,G,' + room;
+  if info <> '' then result := result + ',' + info;
+  result := result + '|HIDE=+|ONELINE=-|FW=-|FH=-|FWV=5|FHV=5';
+end;
+
+procedure TFCellLayout.applyLayoutText(const s : string);
+var d : array[1..8] of TComboBox;
+    i, idx : integer;
+    codes : string;
+
+  function value(const name, defValue : string) : string;
+  var t : integer;
+      part : string;
+  begin
+    result := defValue;
+    for t := 1 to WordCount(s, ['|']) do begin
+      part := ExtractWord(t, s, ['|']);
+      if Copy(part, 1, Length(name) + 1) = name + '=' then begin
+        result := Copy(part, Length(name) + 2, MaxInt);
+        exit;
+      end;
+    end;
+  end;
+
+begin
+  d[1] := D1; d[2] := D2; d[3] := D3; d[4] := D4; d[5] := D5; d[6] := D6; d[7] := D7; d[8] := D8;
+  Applying := true;
+  try
+    idx := getItemIndex(CellColor, value('COLOR', 'S'));
+    if idx >= 0 then CellColor.ItemIndex := idx;
+    codes := value('D', '');
+    for i := 1 to 8 do begin
+      idx := -1;
+      if i <= WordCount(codes, [',']) then idx := getItemIndex(d[i], ExtractWord(i, codes, [',']));
+      if idx < 0 then idx := getItemIndex(d[i], 'NONE');
+      d[i].ItemIndex := idx;
+    end;
+    HideTheSameDesc.Checked := value('HIDE', '+') = '+';
+    OneLineDesc.Checked     := value('ONELINE', '-') = '+';
+    ForceCellWidth.Checked  := value('FW', '-') = '+';
+    ForceCellHeight.Checked := value('FH', '-') = '+';
+    ForcedCellWidth.Position  := StrToIntDef(value('FWV', '5'), 5);
+    ForcedCellHeight.Position := StrToIntDef(value('FHV', '5'), 5);
+  finally
+    Applying := false;
+  end;
+end;
+
+procedure TFCellLayout.saveCurrent;
+begin
+  if (Tabs = nil) or Applying then exit;
+  Tabs.WriteValue('Layout' + IntToStr(Tabs.Active), layoutText);
+end;
+
+procedure TFCellLayout.initTabs;
+begin
+  if Tabs = nil then begin
+    Tabs := TRegistryTabs.Create(tcLayouts, 'CellLayout', CellLayoutTabCount);
+    Tabs.OnEnter := tabEnter;
+    Tabs.OnLeave := tabLeave;
+    Tabs.OnMouseMoveExtra := tabsMouseMove;
+  end;
+  Tabs.Load;
+  applyActiveTab;
+end;
+
+procedure TFCellLayout.applyActiveTab;
+begin
+  if Tabs = nil then exit;
+  applyLayoutText(Tabs.ReadValue('Layout' + IntToStr(Tabs.Active), defaultLayoutText));
+end;
+
+procedure TFCellLayout.tabLeave(slot : integer);
+begin
+  saveCurrent;
+end;
+
+procedure TFCellLayout.tabEnter(slot : integer);
+begin
+  applyActiveTab;
+  fmain.setupFillButton;
+  refreshLayout; // odœwie¿enie siatki
+end;
+
+procedure TFCellLayout.tabsMouseMove(Sender : TObject);
+begin
+  displayCellLayout(false);
 end;
 
 end.

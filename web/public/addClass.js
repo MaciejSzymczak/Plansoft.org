@@ -37,6 +37,7 @@ export class AddClassDialog {
   }
 
   // ctx: { period, cells: [{date, hour}], hours: [{no, label}], prefill: {L, G, S}, settings, user }
+  // ctx.sync: synchronizacja tygodni - { week, type } (przekazywane do serwera)
   // ctx.edit: edycja zajęcia (bEditClassClick) - { ids: zastępowane zajęcia, kind, fill, colour, owner, createdBy, desc }
   open(ctx) {
     this.ctx = ctx;
@@ -49,6 +50,8 @@ export class AddClassDialog {
     const edit = ctx.edit;
     head.append(el('h2', '', edit ? 'Edytuj zajęcie' : 'Dodaj zajęcie'), el('span', 'spacer'), button('×', 'link close', () => d.close()));
     const info = el('p', 'muted ac-info', this.cellsText());
+    // synchronizacja tygodni (WeekSyncInfo w FDetails): zmiany z tego okna trafią także do pozostałych widocznych tygodni
+    const syncInfo = ctx.sync ? el('p', 'ac-sync', 'ZMIANY SĄ SYNCHRONIZOWANE Z INNYMI TYGODNIAMI') : null;
 
     const tabs = el('div', 'tabs ac-tabs');
     this.kind = edit && edit.kind === 'R' ? 'R' : 'C';
@@ -136,7 +139,7 @@ export class AddClassDialog {
     form.append(this.forRow, ...(splRow ? [splRow] : []), elL, elG, elS, elSub, elFor, row, descBox, this.error, this.warning, actions);
     form.addEventListener('submit', e => { e.preventDefault(); this.submit(false); });
 
-    d.append(head, info, tabs, form);
+    d.append(head, info, ...(syncInfo ? [syncInfo] : []), tabs, form);
     this.updateKind();
     d.showModal();
     (this.fields.SUB.items.length ? this.fill : this.fields.SUB.input).focus();
@@ -177,6 +180,7 @@ export class AddClassDialog {
       fill: Number(this.fill.value), colour: this.noColour.checked ? null : this.colour.value,
       owner: this.owner.value.trim(), desc: this.descs.map(t => (t ? t.value.trim() : null)), confirm,
       replace: this.ctx.edit ? this.ctx.edit.ids : undefined,
+      sync: this.ctx.sync || undefined,
     };
   }
 

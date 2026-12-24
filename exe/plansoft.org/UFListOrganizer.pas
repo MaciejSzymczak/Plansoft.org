@@ -4,7 +4,10 @@ interface
 
 uses
   Windows, Messages, SysUtils, Variants, Classes, Graphics, Controls, Forms,
-  Dialogs, UFormConfig, StdCtrls, Buttons, ExtCtrls;
+  Dialogs, UFormConfig, StdCtrls, Buttons, ExtCtrls, ComCtrls;
+
+const
+  OrganizerTabCount = 10; // 2026-12: zak³adki organizera - tyle niezale¿nych list dla ka¿dego rodzaju zasobu
 
 type
   TFListOrganizer = class(TFormConfig)
@@ -21,11 +24,14 @@ type
     BitBtn1: TBitBtn;
     BClearAndSelect: TBitBtn; //2026-07: renamed from beditpopup - no longer opens a popup menu, directly clears the list and reopens the picker
     BSetPrimary: TBitBtn; //2026-07: renamed from BitBtn2 - moves the selected resource to the top of the list and confirms the dialog (shared with lbNamesDblClick), making it the primary resource
-    PanelRowButtons: TPanel; //2026-07: hosts dynamically-created per-row SetPrimary/Delete buttons for lbNames
+    PanelRowButtons: TPanel; //2026-12: niewidoczny - przyciski wierszy s¹ teraz wewn¹trz elementów listy (RefreshRowButtons)
     BOpenList: TBitBtn;
     BSaveList: TBitBtn;
     OpenDialog1: TOpenDialog;
     SaveDialog1: TSaveDialog;
+    BDetailsTpl: TBitBtn; //2026-12: niewidoczny - ikona przycisku wiersza "Szczegó³y"
+    BStatTpl: TBitBtn;    //2026-12: niewidoczny - ikona przycisku wiersza "Podsumowanie" (zmniejszana przy pierwszym u¿yciu)
+    tcLists: TTabControl; //2026-12: zak³adki 1..10 - osobne listy (jak Otwórz/Zapisz, ale bez plików), nazwy i kolejnoœæ w rejestrze
     procedure lbNamesDragDrop(Sender, Source: TObject; X, Y: Integer);
     procedure lbNamesDragOver(Sender, Source: TObject; X, Y: Integer;
       State: TDragState; var Accept: Boolean);
@@ -42,21 +48,45 @@ type
     procedure BClearAndSelectClick(Sender: TObject);
     procedure BOpenListClick(Sender: TObject);
     procedure BSaveListClick(Sender: TObject);
+    procedure tcListsChanging(Sender: TObject; var AllowChange: Boolean);
+    procedure tcListsChange(Sender: TObject);
+    procedure tcListsMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure tcListsMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+    procedure tcListsMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
   private
     resType: string;
     RowButtonsHooked: boolean;
     OldLbNamesWndProc: TWndMethod;
-    RowSetButtons: array of TSpeedButton;
-    RowDelButtons: array of TSpeedButton;
-    RowDetailsButtons: array of TSpeedButton;
-    RowStatButtons: array of TSpeedButton;
+    RowSetButtons: array of TBitBtn;
+    RowDelButtons: array of TBitBtn;
+    RowDetailsButtons: array of TBitBtn;
+    RowStatButtons: array of TBitBtn;
+    StatGlyphFitted: boolean;
+    // zak³adki: pozycja zak³adki -> numer listy (1..10, klucz w rejestrze), nazwy list, lista bie¿¹ca i ta,
+    // która by³a bie¿¹ca przy otwarciu okna (Anuluj - wraca), przeci¹ganie zak³adki
+    TabSlots: array[0..OrganizerTabCount-1] of integer;
+    TabNames: array[1..OrganizerTabCount] of string;
+    ActiveSlot, OpenedSlot: integer;
+    DragTabFrom: integer;
+    DragTabOn: boolean;
+    DragTabStart: TPoint;
+    function  regKey : string;
+    function  regRead(const name, defValue : string) : string;
+    procedure regWrite(const name, value : string);
+    procedure loadTabs;
+    procedure saveTabOrder;
+    procedure storeList(slot : integer);
+    procedure loadList(slot : integer);
+    function  fillIds(ids : TStrings) : integer;
+    function  tabAt(X, Y : integer) : integer;
     procedure NewLbNamesWndProc(var Message: TMessage);
     procedure RefreshRowButtons;
     procedure RowSetPrimaryClick(Sender: TObject);
     procedure RowDeleteClick(Sender: TObject);
     procedure RowDetailsClick(Sender: TObject);
     procedure RowStatClick(Sender: TObject);
-    procedure WMRowDelete(var Msg: TMessage); message WM_USER + 100; //2026-07: deletion is deferred via PostMessage - freeing the row TSpeedButton synchronously from within its own OnClick caused an intermittent Access Violation
+    procedure WMRowDelete(var Msg: TMessage); message WM_USER + 100; //2026-07: deletion is deferred via PostMessage - freeing the row button synchronously from within its own OnClick caused an intermittent Access Violation
+    function  RowButtonsWidth : integer;
   public
     function showList (presType: string; Sender: TObject; ids, displayedItems : string; WordDelim : Char) : tmodalResult;
   end;
@@ -72,8 +102,12 @@ implementation
 {$R *.dfm}
 
 Uses UUtilityParent, AutoCreate, UFProgramSettings, DM, UUtilities, UCommon, UFFloatingMessage,
-  UFMain;
+  UFMain, Registry, CommCtrl;
 
+// 2026-12: lista z pola (ids) nale¿y do bie¿¹cej zak³adki (ostatnio wybranej). Prze³¹czenie zak³adki zapisuje listê
+// opuszczanej zak³adki i wczytuje listê wybranej. Po zamkniêciu okna lista bie¿¹cej zak³adki jest zapisywana;
+// OK (Rozk³ad) - pole dostaje tê listê i ta zak³adka zostaje bie¿¹ca, Anuluj - bie¿¹ca zostaje zak³adka z otwarcia
+// (jej lista = zawartoœæ pola, która siê nie zmieni³a).
 function TFListOrganizer.showList (presType: string; Sender: TObject; ids, displayedItems : string; WordDelim : Char) : tmodalResult;
 var t, len : integer;
     point : tpoint;
@@ -97,6 +131,7 @@ begin
 
  lbNames.ItemIndex := 0;
  resType := presType;
+ loadTabs;
 
  if not RowButtonsHooked then begin
    OldLbNamesWndProc := lbNames.WindowProc;
@@ -107,6 +142,10 @@ begin
 
  ActiveControl := lbNames;
  result := showModal;
+
+ storeList(ActiveSlot);
+ if result = mrOK then regWrite('Active', IntToStr(ActiveSlot))
+                  else regWrite('Active', IntToStr(OpenedSlot));
 end;
 
 procedure TFListOrganizer.lbNamesDragDrop(Sender, Source: TObject; X,
@@ -152,7 +191,9 @@ begin
     end;
     FillRect(Rect);
     s := (Control as TListBox).Items[Index];
-    TextOut(Rect.Left + 4, Rect.Top + (Rect.Bottom - Rect.Top - TextHeight(s)) div 2, s);
+    // 2026-12: tekst nie wchodzi pod przyciski wiersza (s¹ wewn¹trz elementu, przy prawej krawêdzi)
+    TextRect(Classes.Rect(Rect.Left, Rect.Top, Rect.Right - RowButtonsWidth, Rect.Bottom),
+             Rect.Left + 4, Rect.Top + (Rect.Bottom - Rect.Top - TextHeight(s)) div 2, s);
   end;
   if odFocused in State then (Control as TListBox).Canvas.DrawFocusRect(Rect);
 end;
@@ -386,44 +427,52 @@ end;
 // the same way BAddClick does - and, per requirement, silently skipping any record the current
 // user has no PLA row for (hasResourceAccess checks row existence, not ACCESS_TYPE's value).
 procedure TFListOrganizer.BOpenListClick(Sender: TObject);
-var i, skippedCount : integer;
+var skippedCount : integer;
     lines : TStringList;
-    id, tableName, sqlS : string;
 begin
-  tableName := '';
-  sqlS := '';
-  if resType = 'L'  then begin tableName := 'LECTURERS'; sqlS := sql_LECDESC; end;
-  if resType = 'G'  then begin tableName := 'GROUPS';    sqlS := sql_GRODESC; end;
-  if resType = 'R'  then begin tableName := 'ROOMS';     sqlS := sql_ResCat0DESC; end;
-  if resType = 'R2' then begin tableName := 'ROOMS';     sqlS := sql_ResCat1DESC; end;
-  if tableName = '' then Exit;
+  if (resType <> 'L') and (resType <> 'G') and (resType <> 'R') and (resType <> 'R2') then Exit;
 
   if not OpenDialog1.Execute then Exit;
 
   lines := TStringList.Create;
   try
     lines.LoadFromFile(OpenDialog1.FileName);
-
-    lbNames.Items.Clear;
-    lbIds.Items.Clear;
-    skippedCount := 0;
-
-    for i := 0 to lines.Count - 1 do begin
-      id := Trim(lines[i]);
-      if id = '' then continue;
-      if not hasResourceAccess(tableName, id) then begin
-        Inc(skippedCount);
-        continue;
-      end;
-      lbIds.Items.Add(id);
-      lbNames.Items.Add(DModule.SingleValue(sqlS + id));
-    end;
+    skippedCount := fillIds(lines);
   finally
     lines.Free;
   end;
 
   if skippedCount > 0 then
     SError('Pominiêto ' + IntToStr(skippedCount) + ' rekordów, do których nie masz dostêpu.');
+end;
+
+// lista od nowa z identyfikatorów (po jednym w wierszu): nazwy jak w BAddClick, bez rekordów, do których bie¿¹cy
+// u¿ytkownik nie ma dostêpu (hasResourceAccess). Wynik: liczba pominiêtych
+function TFListOrganizer.fillIds(ids : TStrings) : integer;
+var i : integer;
+    id, tableName, sqlS : string;
+begin
+  result := 0;
+  tableName := '';
+  sqlS := '';
+  if resType = 'L'  then begin tableName := 'LECTURERS'; sqlS := sql_LECDESC; end;
+  if resType = 'G'  then begin tableName := 'GROUPS';    sqlS := sql_GRODESC; end;
+  if resType = 'R'  then begin tableName := 'ROOMS';     sqlS := sql_ResCat0DESC; end;
+  if resType = 'R2' then begin tableName := 'ROOMS';     sqlS := sql_ResCat1DESC; end;
+
+  lbNames.Items.Clear;
+  lbIds.Items.Clear;
+  if tableName <> '' then
+    for i := 0 to ids.Count - 1 do begin
+      id := Trim(ids[i]);
+      if id = '' then continue;
+      if not hasResourceAccess(tableName, id) then begin
+        Inc(result);
+        continue;
+      end;
+      lbIds.Items.Add(id);
+      lbNames.Items.Add(DModule.SingleValue(sqlS + id));
+    end;
 
   if lbNames.Items.Count > 0 then lbNames.ItemIndex := 0;
   RefreshRowButtons;
@@ -432,17 +481,71 @@ end;
 procedure TFListOrganizer.NewLbNamesWndProc(var Message: TMessage);
 begin
   OldLbNamesWndProc(Message);
-  if (Message.Msg = WM_VSCROLL) or (Message.Msg = WM_MOUSEWHEEL) then
+  // przewiniêcie listy (tak¿e klawiatur¹) i zmiana rozmiaru - przyciski wierszy na nowe miejsca
+  if (Message.Msg = WM_VSCROLL) or (Message.Msg = WM_MOUSEWHEEL) or (Message.Msg = WM_KEYDOWN) or (Message.Msg = WM_SIZE) then
     RefreshRowButtons;
 end;
 
-procedure TFListOrganizer.RefreshRowButtons;
+// 2026-12: przyciski wiersza wewn¹trz elementu listy, przy jego prawej krawêdzi - tak jak przyciski wewn¹trz pola
+// CONLECTURER_value (FMain.embedRorButtons): ma³e, same ikony z podpowiedzi¹; od lewej: Rozk³ad, Usuñ z listy,
+// Szczegó³y, Podsumowanie. Przyciski s¹ oknami (TBitBtn) - kontrolka graficzna (TSpeedButton) by³aby zamalowana
+// przez listê. Lista ma styl WS_CLIPCHILDREN, ¿eby rysowanie elementów nie zamalowywa³o przycisków.
 const
-  RowBtnGapH = 6;
-  RowBtnGapV = 3;
+  RowBtnSize   = 24;
+  RowBtnGap    = 2;
+  RowBtnMargin = 4;
+  RowBtnCount  = 4;
+
+function TFListOrganizer.RowButtonsWidth : integer;
+begin
+  result := RowBtnCount * RowBtnSize + (RowBtnCount - 1) * RowBtnGap + RowBtnMargin * 2;
+end;
+
+// ikona podsumowania (25x26) jest za du¿a na przycisk wiersza - zmniejszana do 18 px (raz)
+procedure fitGlyph(btn : TBitBtn);
+const MaxSize = 18;
+var bmp : TBitmap;
+    w, h : integer;
+begin
+  if (btn.Glyph.Width <= MaxSize) and (btn.Glyph.Height <= MaxSize) then exit;
+  if btn.Glyph.Width >= btn.Glyph.Height then begin
+    w := MaxSize; h := (btn.Glyph.Height * MaxSize) div btn.Glyph.Width;
+  end else begin
+    h := MaxSize; w := (btn.Glyph.Width * MaxSize) div btn.Glyph.Height;
+  end;
+  bmp := TBitmap.Create;
+  try
+    bmp.PixelFormat := pf24bit;
+    bmp.Width  := w;
+    bmp.Height := h;
+    SetStretchBltMode(bmp.Canvas.Handle, HALFTONE);
+    SetBrushOrgEx(bmp.Canvas.Handle, 0, 0, nil);
+    StretchBlt(bmp.Canvas.Handle, 0, 0, w, h, btn.Glyph.Canvas.Handle, 0, 0, btn.Glyph.Width, btn.Glyph.Height, SRCCOPY);
+    btn.Glyph.Assign(bmp);
+  finally
+    bmp.Free;
+  end;
+end;
+
+procedure TFListOrganizer.RefreshRowButtons;
 var
-  i, row, y, lastVisible, totalWidth, setWidth, delWidth, detailsWidth, statWidth, btnHeight : integer;
-  btnSet, btnDel, btnDetails, btnStat : TSpeedButton;
+  i, row, y, x, lastVisible : integer;
+
+  function rowButton(glyphFrom : TBitBtn; const hint : string; onClickHandler : TNotifyEvent) : TBitBtn;
+  begin
+    result := TBitBtn.Create(lbNames);
+    result.Parent   := lbNames;
+    result.SetBounds(x, y, RowBtnSize, RowBtnSize);
+    result.Glyph.Assign(glyphFrom.Glyph);
+    result.Caption  := '';
+    result.Hint     := hint;
+    result.ShowHint := true;
+    result.TabStop  := false;
+    result.Tag      := i;
+    result.OnClick  := onClickHandler;
+    x := x + RowBtnSize + RowBtnGap;
+  end;
+
 begin
   for i := 0 to High(RowSetButtons) do begin
     RowSetButtons[i].Free;
@@ -461,68 +564,33 @@ begin
 
   if lbNames.Items.Count = 0 then Exit;
 
-  SetLength(RowSetButtons, lbNames.Items.Count);
-  SetLength(RowDelButtons, lbNames.Items.Count);
-  SetLength(RowDetailsButtons, lbNames.Items.Count);
-  SetLength(RowStatButtons, lbNames.Items.Count);
+  if (GetWindowLong(lbNames.Handle, GWL_STYLE) and WS_CLIPCHILDREN) = 0 then
+    SetWindowLong(lbNames.Handle, GWL_STYLE, GetWindowLong(lbNames.Handle, GWL_STYLE) or WS_CLIPCHILDREN);
+  if not StatGlyphFitted then begin
+    fitGlyph(BStatTpl);
+    StatGlyphFitted := true;
+  end;
 
-  btnHeight := lbNames.ItemHeight - RowBtnGapV*2;
-  // Rozklad carries an icon AND a caption, so it needs more room than the icon-only Usun
-  // button - split unevenly instead of evenly across all 4.
-  totalWidth   := PanelRowButtons.ClientWidth - RowBtnGapH*5;
-  setWidth     := (totalWidth * 3) div 10;
-  delWidth     := (totalWidth * 3) div 20;
-  detailsWidth := (totalWidth * 11) div 40;
-  statWidth    := totalWidth - setWidth - delWidth - detailsWidth;
-
+  // tylko widoczne wiersze; tablice indeksowane numerem wiersza listy (puste pozycje - wiersze przewiniête)
+  SetLength(RowSetButtons, 0);
   lastVisible := lbNames.TopIndex + (lbNames.ClientHeight div lbNames.ItemHeight);
   for i := lbNames.TopIndex to lastVisible do begin
     if (i < 0) or (i >= lbNames.Items.Count) then continue;
     row := i - lbNames.TopIndex;
-    y := row * lbNames.ItemHeight + RowBtnGapV;
-    if y + btnHeight > lbNames.ClientHeight then break;
+    y := row * lbNames.ItemHeight + (lbNames.ItemHeight - RowBtnSize) div 2;
+    if y + RowBtnSize > lbNames.ClientHeight then break;
+    x := lbNames.ClientWidth - RowButtonsWidth + RowBtnMargin;
 
-    btnSet := TSpeedButton.Create(PanelRowButtons);
-    btnSet.Parent := PanelRowButtons;
-    btnSet.SetBounds(RowBtnGapH, y, setWidth, btnHeight);
-    btnSet.Glyph.Assign(BSetPrimary.Glyph);
-    btnSet.Caption := 'Rozk³ad';
-    btnSet.Hint := 'Rozk³ad';
-    btnSet.ShowHint := true;
-    btnSet.Tag := i;
-    btnSet.OnClick := RowSetPrimaryClick;
-    RowSetButtons[i] := btnSet;
-
-    btnDel := TSpeedButton.Create(PanelRowButtons);
-    btnDel.Parent := PanelRowButtons;
-    btnDel.SetBounds(RowBtnGapH*2+setWidth, y, delWidth, btnHeight);
-    btnDel.Glyph.Assign(BDelete.Glyph);
-    btnDel.Hint := 'Usuñ z listy';
-    btnDel.ShowHint := true;
-    btnDel.Tag := i;
-    btnDel.OnClick := RowDeleteClick;
-    RowDelButtons[i] := btnDel;
-
-    btnDetails := TSpeedButton.Create(PanelRowButtons);
-    btnDetails.Parent := PanelRowButtons;
-    btnDetails.SetBounds(RowBtnGapH*3+setWidth+delWidth, y, detailsWidth, btnHeight);
-    btnDetails.Caption := 'Szczegó³y';
-    btnDetails.Hint := 'Edytuj szczegó³y zasobu';
-    btnDetails.ShowHint := true;
-    btnDetails.Tag := i;
-    btnDetails.OnClick := RowDetailsClick;
-    RowDetailsButtons[i] := btnDetails;
-
-    btnStat := TSpeedButton.Create(PanelRowButtons);
-    btnStat.Parent := PanelRowButtons;
-    btnStat.SetBounds(RowBtnGapH*4+setWidth+delWidth+detailsWidth, y, statWidth, btnHeight);
-    btnStat.Caption := 'Podsum.';
-    btnStat.Hint := 'Podsumowanie';
-    btnStat.ShowHint := true;
-    btnStat.Tag := i;
-    btnStat.OnClick := RowStatClick;
-    RowStatButtons[i] := btnStat;
+    SetLength(RowSetButtons,     Length(RowSetButtons) + 1);
+    SetLength(RowDelButtons,     Length(RowSetButtons));
+    SetLength(RowDetailsButtons, Length(RowSetButtons));
+    SetLength(RowStatButtons,    Length(RowSetButtons));
+    RowSetButtons[High(RowSetButtons)]         := rowButton(BSetPrimary, 'Rozk³ad',                RowSetPrimaryClick);
+    RowDelButtons[High(RowDelButtons)]         := rowButton(BDelete,     'Usuñ z listy',           RowDeleteClick);
+    RowDetailsButtons[High(RowDetailsButtons)] := rowButton(BDetailsTpl, 'Edytuj szczegó³y zasobu', RowDetailsClick);
+    RowStatButtons[High(RowStatButtons)]       := rowButton(BStatTpl,    'Podsumowanie',           RowStatClick);
   end;
+  lbNames.Invalidate; // tekst elementów - przyciêty przed przyciskami
 end;
 
 procedure TFListOrganizer.RowStatClick(Sender: TObject);
@@ -530,7 +598,7 @@ var idx : integer;
     recId : ShortString;
     statResType : string;
 begin
-  idx := TSpeedButton(Sender).Tag;
+  idx := TBitBtn(Sender).Tag;
   recId := lbIds.Items[idx];
   statResType := resType;
   if statResType = 'R2' then statResType := 'R'; // OpenFGrouping has no separate ResCat1 bucket - R is the closest match
@@ -539,13 +607,13 @@ end;
 
 procedure TFListOrganizer.RowSetPrimaryClick(Sender: TObject);
 begin
-  lbNames.ItemIndex := TSpeedButton(Sender).Tag;
+  lbNames.ItemIndex := TBitBtn(Sender).Tag;
   lbNamesDblClick(Sender);
 end;
 
 procedure TFListOrganizer.RowDeleteClick(Sender: TObject);
 begin
-  lbNames.ItemIndex := TSpeedButton(Sender).Tag;
+  lbNames.ItemIndex := TBitBtn(Sender).Tag;
   PostMessage(Handle, WM_USER + 100, 0, 0);
 end;
 
@@ -553,7 +621,7 @@ procedure TFListOrganizer.RowDetailsClick(Sender: TObject);
 var recId : ShortString;
     idx   : integer;
 begin
-  idx := TSpeedButton(Sender).Tag;
+  idx := TBitBtn(Sender).Tag;
   recId := lbIds.Items[idx];
 
   if resType = 'L'  then LECTURERSShowModalAsSingleRecord(AEdit, recId);
@@ -569,6 +637,207 @@ end;
 procedure TFListOrganizer.WMRowDelete(var Msg: TMessage);
 begin
   BDeleteClick(Self);
+end;
+
+// ---------------------------------------------------------------------------------------------------------------
+// 2026-12: zak³adki organizera (tcLists) - 10 list dla ka¿dego rodzaju zasobu (L, G, R, R2).
+// Rejestr: HKCU\SOFTWARE\Software Factory\<program>\Organizer\<rodzaj>:
+//   Name1..Name10 - nazwy list (domyœlnie numer), Order - kolejnoœæ zak³adek (numery list po przecinku),
+//   List1..List10 - identyfikatory list (po œredniku), Active - lista bie¿¹ca.
+// D³ugie wartoœci - bezpoœrednio przez TRegistry (SetSystemParam przyjmuje najwy¿ej 255 znaków).
+// ---------------------------------------------------------------------------------------------------------------
+function TFListOrganizer.regKey : string;
+var appName : string;
+begin
+  appName := searchAndReplace(lowercase(extractFileName(Application.ExeName)), '.exe', '');
+  result := 'SOFTWARE\Software Factory\' + appName + '\Organizer\' + resType;
+end;
+
+function TFListOrganizer.regRead(const name, defValue : string) : string;
+var r : TRegistry;
+begin
+  result := defValue;
+  r := TRegistry.Create;
+  try
+    r.RootKey := HKEY_CURRENT_USER;
+    if r.OpenKey(regKey, false) and r.ValueExists(name) then result := r.ReadString(name);
+  finally
+    r.Free;
+  end;
+end;
+
+procedure TFListOrganizer.regWrite(const name, value : string);
+var r : TRegistry;
+begin
+  r := TRegistry.Create;
+  try
+    r.RootKey := HKEY_CURRENT_USER;
+    if r.OpenKey(regKey, true) then r.WriteString(name, value);
+  finally
+    r.Free;
+  end;
+end;
+
+procedure TFListOrganizer.loadTabs;
+var order : string;
+    t, slot : integer;
+    used : array[1..OrganizerTabCount] of boolean;
+    valid : boolean;
+begin
+  // kolejnoœæ: ka¿da lista dok³adnie raz, inaczej domyœlna 1..10
+  order := regRead('Order', '');
+  valid := WordCount(order, [',']) = OrganizerTabCount;
+  for t := 1 to OrganizerTabCount do used[t] := false;
+  if valid then
+    for t := 0 to OrganizerTabCount - 1 do begin
+      slot := StrToIntDef(ExtractWord(t + 1, order, [',']), 0);
+      if (slot < 1) or (slot > OrganizerTabCount) or used[slot] then begin valid := false; break; end;
+      used[slot] := true;
+      TabSlots[t] := slot;
+    end;
+  if not valid then
+    for t := 0 to OrganizerTabCount - 1 do TabSlots[t] := t + 1;
+
+  for slot := 1 to OrganizerTabCount do
+    TabNames[slot] := nvl(regRead('Name' + IntToStr(slot), ''), IntToStr(slot));
+
+  ActiveSlot := StrToIntDef(regRead('Active', '1'), 1);
+  if (ActiveSlot < 1) or (ActiveSlot > OrganizerTabCount) then ActiveSlot := 1;
+  OpenedSlot := ActiveSlot;
+
+  tcLists.Tabs.BeginUpdate;
+  try
+    tcLists.Tabs.Clear;
+    for t := 0 to OrganizerTabCount - 1 do tcLists.Tabs.Add(TabNames[TabSlots[t]]);
+  finally
+    tcLists.Tabs.EndUpdate;
+  end;
+  for t := 0 to OrganizerTabCount - 1 do
+    if TabSlots[t] = ActiveSlot then tcLists.TabIndex := t;
+  DragTabFrom := -1;
+  DragTabOn := false;
+end;
+
+procedure TFListOrganizer.saveTabOrder;
+var t : integer;
+    order : string;
+begin
+  order := '';
+  for t := 0 to OrganizerTabCount - 1 do order := merge(order, IntToStr(TabSlots[t]), ',');
+  regWrite('Order', order);
+end;
+
+procedure TFListOrganizer.storeList(slot : integer);
+begin
+  if (slot < 1) or (slot > OrganizerTabCount) then exit;
+  regWrite('List' + IntToStr(slot), replace(lbIds.Items.CommaText, ',', ';'));
+end;
+
+procedure TFListOrganizer.loadList(slot : integer);
+var ids : TStringList;
+    s : string;
+    t, skippedCount : integer;
+begin
+  s := regRead('List' + IntToStr(slot), '');
+  ids := TStringList.Create;
+  try
+    for t := 1 to WordCount(s, [';']) do ids.Add(ExtractWord(t, s, [';']));
+    skippedCount := fillIds(ids);
+  finally
+    ids.Free;
+  end;
+  if skippedCount > 0 then
+    SError('Pominiêto ' + IntToStr(skippedCount) + ' rekordów, do których nie masz dostêpu.');
+end;
+
+// numer zak³adki pod punktem (wspó³rzêdne kontrolki); -1 - poza zak³adkami
+function TFListOrganizer.tabAt(X, Y : integer) : integer;
+var hti : TTCHitTestInfo;
+begin
+  hti.pt.x  := X;
+  hti.pt.y  := Y;
+  hti.flags := 0;
+  result := SendMessage(tcLists.Handle, TCM_HITTEST, 0, LPARAM(@hti));
+end;
+
+// prze³¹czenie zak³adki: lista opuszczanej zak³adki zapisywana, potem wczytywana lista wybranej (jak Otwórz)
+procedure TFListOrganizer.tcListsChanging(Sender: TObject; var AllowChange: Boolean);
+begin
+  storeList(ActiveSlot);
+end;
+
+procedure TFListOrganizer.tcListsChange(Sender: TObject);
+begin
+  if tcLists.TabIndex < 0 then exit;
+  ActiveSlot := TabSlots[tcLists.TabIndex];
+  loadList(ActiveSlot);
+end;
+
+// dwuklik - zmiana nazwy zak³adki (pusta nazwa - z powrotem numer); przytrzymanie i przeci¹gniêcie - zmiana kolejnoœci
+procedure TFListOrganizer.tcListsMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var i, slot : integer;
+    s : string;
+begin
+  if Button <> mbLeft then exit;
+  i := tabAt(X, Y);
+  if ssDouble in Shift then begin
+    DragTabFrom := -1;
+    DragTabOn := false;
+    if i < 0 then exit;
+    slot := TabSlots[i];
+    s := TabNames[slot];
+    if not InputQuery('Nazwa zak³adki', 'Nazwa listy (pusta - numer ' + IntToStr(slot) + '):', s) then exit;
+    s := Trim(StringReplace(s, ',', ' ', [rfReplaceAll]));
+    if s = '' then s := IntToStr(slot);
+    TabNames[slot] := s;
+    tcLists.Tabs[i] := s;
+    if s = IntToStr(slot) then regWrite('Name' + IntToStr(slot), '')
+                          else regWrite('Name' + IntToStr(slot), s);
+    exit;
+  end;
+  DragTabFrom := i;
+  DragTabOn := false;
+  DragTabStart.x := X;
+  DragTabStart.y := Y;
+end;
+
+procedure TFListOrganizer.tcListsMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+begin
+  if (DragTabFrom < 0) or not (ssLeft in Shift) then exit;
+  if not DragTabOn and (Abs(X - DragTabStart.x) > 5) then begin
+    DragTabOn := true;
+    SetCapture(tcLists.Handle); // puszczenie przycisku tak¿e poza zak³adkami
+    tcLists.Cursor := crDrag;
+  end;
+end;
+
+procedure TFListOrganizer.tcListsMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var target, t, slot : integer;
+begin
+  if not DragTabOn then begin DragTabFrom := -1; exit; end;
+  DragTabOn := false;
+  ReleaseCapture;
+  tcLists.Cursor := crDefault;
+  target := tabAt(X, Y);
+  // za ostatni¹ zak³adk¹ / przed pierwsz¹ - na koniec / na pocz¹tek
+  if target < 0 then begin
+    if X < 0 then target := 0
+    else if (Y >= 0) and (Y < tcLists.Height) then target := tcLists.Tabs.Count - 1;
+  end;
+  if (target < 0) or (target = DragTabFrom) or (DragTabFrom < 0) then begin DragTabFrom := -1; exit; end;
+
+  slot := TabSlots[DragTabFrom];
+  if target > DragTabFrom then
+    for t := DragTabFrom to target - 1 do TabSlots[t] := TabSlots[t + 1]
+  else
+    for t := DragTabFrom downto target + 1 do TabSlots[t] := TabSlots[t - 1];
+  TabSlots[target] := slot;
+  tcLists.Tabs.Move(DragTabFrom, target);
+  // bie¿¹ca zostaje ta sama lista (ustawienie TabIndex nie wywo³uje OnChange)
+  for t := 0 to OrganizerTabCount - 1 do
+    if TabSlots[t] = ActiveSlot then tcLists.TabIndex := t;
+  saveTabOrder;
+  DragTabFrom := -1;
 end;
 
 end.

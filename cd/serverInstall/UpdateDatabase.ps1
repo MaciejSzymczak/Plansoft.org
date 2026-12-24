@@ -4,7 +4,7 @@
   1. Reads the version of the database: select name from system_parameters where name like 'VERSION %'
   2. Gets the update scripts (cd/serverInstall/updates/yyyy.mm.dd*.sql) and the packages (updates/Packages/*.sql)
      from GitHub (or from a local folder: -Source), into a new working folder next to the log.
-  3. Before the first script: a backup of the schema with exp (planner.dmp in the working folder next to the log,
+  3. Before the first script (asked first, Enter = yes): a backup of the schema with exp (planner.dmp in the working folder next to the log,
      the format of schema.dmp - restore: imp PLANNER/<password>@<database> FILE=planner.dmp FULL=Y into an empty
      schema). A failed backup stops the update; -NoBackup skips it.
      Then runs, in the order of the dates, every script newer than the version of the database, with SQL*Plus.
@@ -371,7 +371,13 @@ function Backup-Schema {
 }
 
 # run
-if ($NoBackup) { Write-Log 'Backup skipped (-NoBackup).' 'Yellow' } else { Backup-Schema }
+if ($NoBackup) { Write-Log 'Backup skipped (-NoBackup).' 'Yellow' }
+else {
+  # the backup may take long and is sometimes not needed - ask (Enter = yes)
+  $answer = Read-Host ('Backup of the schema ' + $Owner.ToUpper() + ' (exp) before the update? It may take a long time. [Y/n] (Enter = Y)')
+  if ($answer -and $answer.Trim() -match '^(n|no|nie)$') { Write-Log 'Backup skipped (answer: no).' 'Yellow' }
+  else { Backup-Schema }
+}
 $ok = 0
 foreach ($n in $pending) {
   $key = Get-Key $n

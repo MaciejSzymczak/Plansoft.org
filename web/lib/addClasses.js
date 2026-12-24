@@ -5,6 +5,7 @@
 'use strict';
 const db = require('./db');
 const holidays = require('./holidays');
+const weekSync = require('./weekSync');
 
 const MAX_CELLS = 2000;
 const plaId = s => s.roleId || s.plannerId;
@@ -114,9 +115,18 @@ async function add(s, body) {
   const cells = (body.cells || []).filter(c => isoDate(c.date) && Number.isInteger(c.hour) && c.hour >= 1 && c.hour <= per.HOURS_PER_DAY
     && c.date >= per.DATE_FROM && c.date <= per.DATE_TO && !seen.has(c.date + '|' + c.hour) && seen.add(c.date + '|' + c.hour));
   if (!cells.length) errors.push('Zaznacz w siatce terminy, do których chcesz dodać zajęcia.');
-  if (cells.length > MAX_CELLS) errors.push(`Można dodać najwyżej ${MAX_CELLS} zajęć naraz.`);
   const blocked = await holidays.blockedCells(s, body.period, cells);
   if (blocked.length) errors.push('W tym terminie nie można planować zajęć (dzień wolny): ' + blocked.slice(0, 5).map(c => `${c.date} godz. ${c.hour}`).join(', ') + (blocked.length > 5 ? ` i ${blocked.length - 5} więcej` : ''));
+  // synchronizacja tygodni: ten sam termin w pozostałych widocznych tygodniach (bez dni wolnych)
+  const sync = await weekSync.context(s, body.period, body.sync);
+  const ownCells = cells.length;
+  if (sync && cells.length) {
+    weekSync.checkInWeek(sync, cells.map(c => c.date));
+    for (const c of cells.slice()) {
+      for (const d of sync.otherDays(c.date, c.hour, true)) if (!seen.has(d + '|' + c.hour)) { seen.add(d + '|' + c.hour); cells.push({ date: d, hour: c.hour }); }
+    }
+  }
+  if (cells.length > MAX_CELLS) errors.push(`Można dodać najwyżej ${MAX_CELLS} zajęć naraz` + (sync ? ' (razem z synchronizowanymi tygodniami).' : '.'));
   if (errors.length) throw httpError(400, errors.join('\n'));
 
   // --- przekroczenie pojemności sal (ostrzeżenie, jak canInsertClass) -------------------------
@@ -133,6 +143,16 @@ async function add(s, body) {
   // --- edycja (bEditClassClick): edytowane zajęcia są zastępowane - usuwane w tej samej transakcji ---------
   const isOwner = await ownerCheck(s);
   let replace = ids(body.replace).slice(0, MAX_CELLS);
+  // synchronizacja tygodni: odpowiedniki edytowanych zajęć w pozostałych tygodniach też są zastępowane
+  if (replace.length && sync) {
+    const b = {};
+    const edited = await db.query(s.pool, `
+      select id, to_char(day, 'YYYY-MM-DD') day, hour, owner, sub_id, for_id, calc_lec_ids, calc_gro_ids, calc_rom_ids
+        from classes where id in (${inList('e', replace, b)})`, b);
+    weekSync.checkInWeek(sync, edited.map(r => r.DAY));
+    const cp = await weekSync.counterparts(s, sync, edited);
+    replace = [...new Set([...replace, ...[...cp.values()].flat().map(r => r.ID)])];
+  }
   if (replace.length) {
     if (!flags.canDelete) throw httpError(403, 'Nie możesz usuwać zajęć - edycja zajęć jest niedostępna.');
     const b = {};
@@ -187,7 +207,7 @@ async function add(s, body) {
       });
     });
   } catch (e) { throw writeError(e); }
-  return { status: 'added', count: cells.length, replaced: conflicts.length, edited: replace.length, warning };
+  return { status: 'added', count: ownCells, synced: cells.length - ownCells, weeks: sync ? sync.weeks : 0, replaced: conflicts.length, edited: replace.length, warning };
 }
 
 // zajęcia kolidujące w podanych terminach: wykładowcy (L), grupy (G), zasoby (S) - jak DBGetClassByLGR
@@ -301,12 +321,33 @@ async function move(s, body) {
   const unchanged = items.every(i => i.date === i.old.DAY && i.hour === i.old.HOUR);
   if (unchanged) return { status: 'moved', count: 0 };
 
+  // synchronizacja tygodni: nowy termin (przesunięty o tyle samo co w bieżącym tygodniu) w każdym pozostałym widocznym
+  // tygodniu (bez dni wolnych); przy przesunięciu odpowiedniki z tygodni, do których zajęcie trafia, są usuwane
+  const sync = await weekSync.context(s, body.period, body.sync);
+  let synced = 0;
+  if (sync) {
+    weekSync.checkInWeek(sync, items.flatMap(i => [i.old.DAY, i.date]));
+    const cp = copy ? new Map() : await weekSync.counterparts(s, sync, items.map(i => i.old));
+    const syncErrors = [];
+    for (const i of items) {
+      i.syncDays = sync.otherDays(i.date, i.hour, true);
+      const shift = Math.round((Date.parse(i.date) - Date.parse(i.old.DAY)) / 864e5);
+      i.syncRemove = (cp.get(i.old.ID) || []).filter(x => {
+        const d = new Date(Date.parse(x.DAY) + shift * 864e5).toISOString().slice(0, 10);
+        return i.syncDays.includes(d);
+      });
+      for (const x of i.syncRemove) if (!isOwner(x.OWNER)) syncErrors.push(`Nie możesz zmieniać zajęć użytkownika ${x.OWNER} (${x.DAY} godz. ${x.HOUR}).`);
+      synced += i.syncDays.length;
+    }
+    if (syncErrors.length) throw httpError(403, 'Synchronizacja tygodni:\n' + [...new Set(syncErrors)].slice(0, 10).join('\n'));
+  }
+
   // konflikty w nowych terminach; przesuwane zajęcia nie kolidują same ze sobą (zostaną usunięte przed wstawieniem)
-  const movedIds = new Set(copy ? [] : items.map(i => i.old.ID));
+  const movedIds = new Set(copy ? [] : items.flatMap(i => [i.old.ID, ...(i.syncRemove || []).map(x => x.ID)]));
   const conflicts = new Map();
   for (const i of items) {
     const examined = await withChildsAndParents(s, [...i.lec, ...i.gro, ...i.rom]);
-    for (const c of await findConflicts(s, examined, [{ date: i.date, hour: i.hour }])) {
+    for (const c of await findConflicts(s, examined, [i.date, ...(i.syncDays || [])].map(date => ({ date, hour: i.hour })))) {
       if (movedIds.has(c.id)) continue;
       c.canDelete = isOwner(c.owner);
       conflicts.set(c.id, c);
@@ -337,22 +378,25 @@ async function move(s, body) {
           i.tt = (await conn.execute('select tt_planner.get_tt_cla(:id) tt from dual', { id: i.old.ID })).rows[0].TT;
         } catch { i.tt = null; }
       }
-      if (!copy) for (const i of items) await conn.execute('begin api.delete_class(:id); end;', { id: i.old.ID });
+      if (!copy) for (const id of movedIds) await conn.execute('begin api.delete_class(:id); end;', { id });
       for (const i of items) {
         const o = i.old;
-        await conn.execute(`
-          begin
-            planner_utils.insert_classes(to_date(:day, 'YYYY-MM-DD'), :hour, :fill, :sub, :form, :owner, :lec, :gro, :rom, :col,
-                                         :d1, :d2, :d3, :d4, :tt);
-          end;`, {
-          day: i.date, hour: i.hour, fill: o.FILL, sub: o.SUB_ID, form: o.FOR_ID, owner: i.owner,
-          lec: o.CALC_LEC_IDS, gro: o.CALC_GRO_IDS, rom: o.CALC_ROM_IDS, col: o.COLOUR,
-          d1: o.DESC1, d2: o.DESC2, d3: o.DESC3, d4: o.DESC4, tt: i.tt,
-        });
+        // bieżący tydzień i (synchronizacja tygodni) ten sam termin w pozostałych tygodniach
+        for (const day of [i.date, ...(i.syncDays || [])]) {
+          await conn.execute(`
+            begin
+              planner_utils.insert_classes(to_date(:day, 'YYYY-MM-DD'), :hour, :fill, :sub, :form, :owner, :lec, :gro, :rom, :col,
+                                           :d1, :d2, :d3, :d4, :tt);
+            end;`, {
+            day, hour: i.hour, fill: o.FILL, sub: o.SUB_ID, form: o.FOR_ID, owner: i.owner,
+            lec: o.CALC_LEC_IDS, gro: o.CALC_GRO_IDS, rom: o.CALC_ROM_IDS, col: o.COLOUR,
+            d1: o.DESC1, d2: o.DESC2, d3: o.DESC3, d4: o.DESC4, tt: i.tt,
+          });
+        }
       }
     });
   } catch (e) { throw writeError(e); }
-  return { status: 'moved', count: items.length, copy, replaced: real.length };
+  return { status: 'moved', count: items.length, synced, weeks: sync ? sync.weeks : 0, copy, replaced: real.length };
 }
 
 // czy bieżący planista (lub jego aktywna rola) jest przełożonym właściciela - isOwnerSupervisor
@@ -375,16 +419,28 @@ async function remove(s, body) {
   const list = ids(body.ids).slice(0, MAX_CELLS);
   if (!list.length) throw httpError(400, 'Nie wybrano zajęć do usunięcia.');
   const binds = {};
-  const rows = await db.query(s.pool, `select id, owner from classes where id in (${inList('c', list, binds)})`, binds);
+  const rows = await db.query(s.pool, `
+    select id, to_char(day, 'YYYY-MM-DD') day, hour, owner, sub_id, for_id, calc_lec_ids, calc_gro_ids, calc_rom_ids
+      from classes where id in (${inList('c', list, binds)})`, binds);
   const isOwner = await ownerCheck(s);
   const foreign = [...new Set(rows.filter(r => !isOwner(r.OWNER)).map(r => r.OWNER))];
   if (foreign.length) throw httpError(403, `Nie możesz zmieniać zajęć użytkownika ${foreign.join(', ')}.`);
+  // synchronizacja tygodni: także wszystko, co zajmuje te same komórki w pozostałych widocznych tygodniach
+  const sync = await weekSync.context(s, body.period, body.sync);
+  let synced = [];
+  if (sync && rows.length) {
+    weekSync.checkInWeek(sync, rows.map(r => r.DAY));
+    const own = new Set(rows.map(r => r.ID));
+    synced = [...new Map([...(await weekSync.counterparts(s, sync, rows)).values()].flat().filter(r => !own.has(r.ID)).map(r => [r.ID, r])).values()];
+    const f = synced.filter(r => !isOwner(r.OWNER));
+    if (f.length) throw httpError(403, 'Synchronizacja tygodni:\n' + [...new Set(f.map(r => `Nie możesz zmieniać zajęć użytkownika ${r.OWNER} (${r.DAY} godz. ${r.HOUR}).`))].slice(0, 10).join('\n'));
+  }
   try {
     await db.transaction(s.pool, async conn => {
-      for (const r of rows) await conn.execute('begin api.delete_class(:id); end;', { id: r.ID });
+      for (const r of [...rows, ...synced]) await conn.execute('begin api.delete_class(:id); end;', { id: r.ID });
     });
   } catch (e) { throw writeError(e); }
-  return { count: rows.length, missing: list.length - rows.length };
+  return { count: rows.length, synced: synced.length, weeks: sync ? sync.weeks : 0, missing: list.length - rows.length };
 }
 
 // --- zmiana zajęć zaznaczonych komórek: menu Edytuj (beditpopup) i Usuń (bdelpopup) okna narzędzi -------------
@@ -506,27 +562,67 @@ async function modify(s, body) {
     }
   }
 
+  // synchronizacja tygodni: w pozostałych widocznych tygodniach odpowiedniki zmienianych zajęć (wszystko, co zajmuje
+  // te same komórki) są zastępowane zmienioną wersją, która powstaje także tam, gdzie komórka była pusta
+  // (bez dni wolnych; odpowiednik w dniu wolnym - zastępowany w miejscu). Konflikt w innym tygodniu - przerwanie.
+  const sync = await weekSync.context(s, body.period, body.sync);
+  const removeIds = new Set(items.map(i => i.o.ID));
+  let synced = 0;
+  if (sync) {
+    weekSync.checkInWeek(sync, items.map(i => i.o.DAY));
+    const cp = await weekSync.counterparts(s, sync, items.map(i => i.o));
+    const syncErrors = [];
+    for (const i of items) {
+      i.syncRemove = cp.get(i.o.ID) || [];
+      i.syncDays = [...new Set([...sync.otherDays(i.o.DAY, i.o.HOUR, true), ...i.syncRemove.map(x => x.DAY)])];
+      for (const x of i.syncRemove) {
+        if (!isOwner(x.OWNER)) syncErrors.push(`Nie możesz zmieniać zajęć użytkownika ${x.OWNER} (${x.DAY} godz. ${x.HOUR}).`);
+        removeIds.add(x.ID);
+      }
+    }
+    if (syncErrors.length) throw httpError(403, 'Synchronizacja tygodni:\n' + [...new Set(syncErrors)].slice(0, 10).join('\n'));
+    const examinedOf = new Map();
+    const found = new Map();
+    for (const i of items) {
+      if (!i.n.lec.length && !i.n.gro.length && !i.n.rom.length) continue;
+      const key = [...i.n.lec, ...i.n.gro, ...i.n.rom].join(',');
+      if (!examinedOf.has(key)) examinedOf.set(key, await withChildsAndParents(s, [...i.n.lec, ...i.n.gro, ...i.n.rom]));
+      for (const c of await findConflicts(s, examinedOf.get(key), i.syncDays.map(date => ({ date, hour: i.o.HOUR })))) if (!removeIds.has(c.id)) found.set(c.id, c);
+      synced += i.syncDays.length;
+    }
+    if (found.size) {
+      const list = [...found.values()];
+      throw httpError(409, 'Synchronizacja tygodni: konflikt z innymi zajęciami w pozostałych tygodniach - nic nie zostało zmienione:\n'
+        + list.slice(0, 8).map(c => `${c.day} godz. ${c.hourCaption || c.hour}: ${[c.subject, c.lecturers, c.groups, c.rooms].filter(Boolean).join(', ')} (${c.owner})`).join('\n')
+        + (list.length > 8 ? `\n... i ${list.length - 8} więcej` : ''));
+    }
+  }
+
   let removed = 0;
   try {
     await db.transaction(s.pool, async conn => {
-      for (const { o, n } of items) {
-        let tt = null;
-        try { tt = (await conn.execute('select tt_planner.get_tt_cla(:id) tt from dual', { id: o.ID })).rows[0].TT; } catch { tt = null; }
-        await conn.execute('begin api.delete_class(:id); end;', { id: o.ID });
+      // najpierw usunięcie wszystkich zmienianych zajęć (i odpowiedników), potem wstawienie nowych wersji
+      for (const i of items) {
+        try { i.tt = (await conn.execute('select tt_planner.get_tt_cla(:id) tt from dual', { id: i.o.ID })).rows[0].TT; } catch { i.tt = null; }
+      }
+      for (const id of removeIds) await conn.execute('begin api.delete_class(:id); end;', { id });
+      for (const { o, n, tt, syncDays } of items) {
         if (!n.lec.length && !n.gro.length && !n.rom.length) { removed++; continue; }
-        await conn.execute(`
-          begin
-            planner_utils.insert_classes(to_date(:day, 'YYYY-MM-DD'), :hour, :fill, :sub, :form, :owner, :lec, :gro, :rom, :col,
-                                         :d1, :d2, :d3, :d4, :tt);
-          end;`, {
-          day: o.DAY, hour: o.HOUR, fill: o.FILL, sub: n.sub || null, form: n.form, owner: n.owner,
-          lec: joinIds(n.lec), gro: joinIds(n.gro), rom: joinIds(n.rom), col: n.colour,
-          d1: n.desc[0], d2: n.desc[1], d3: n.desc[2], d4: n.desc[3], tt,
-        });
+        for (const day of [o.DAY, ...(syncDays || [])]) {
+          await conn.execute(`
+            begin
+              planner_utils.insert_classes(to_date(:day, 'YYYY-MM-DD'), :hour, :fill, :sub, :form, :owner, :lec, :gro, :rom, :col,
+                                           :d1, :d2, :d3, :d4, :tt);
+            end;`, {
+            day, hour: o.HOUR, fill: o.FILL, sub: n.sub || null, form: n.form, owner: n.owner,
+            lec: joinIds(n.lec), gro: joinIds(n.gro), rom: joinIds(n.rom), col: n.colour,
+            d1: n.desc[0], d2: n.desc[1], d3: n.desc[2], d4: n.desc[3], tt,
+          });
+        }
       }
     });
   } catch (e) { throw writeError(e); }
-  return { count: items.length, removed };
+  return { count: items.length, synced, weeks: sync ? sync.weeks : 0, removed };
 }
 
 module.exports = { add, move, remove, modify, withChildsAndParents };

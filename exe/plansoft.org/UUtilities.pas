@@ -1431,6 +1431,14 @@ Begin
       End;
     End;
  End;
+
+ // synchronizacja tygodni, edycja: odpowiedniki edytowanego zajêcia, których nie znalaz³y powy¿sze zapytania
+ // (nowa wersja zajêcia nie ma ju¿ ich wyk³adowcy / grupy / zasobu) - zastêpowane bez wzglêdu na to
+ For L := 1 To WordCount(ReplacedIds, [';']) Do Begin
+   If Not Result Then Break;
+   DBGetClassByClassId(ExtractWord(L, ReplacedIds, [';']), Status, Class_);
+   If Status = ClassFound Then Result := DeleteClass(Class_, Class_.id);
+ End;
 End;
 
 // usuwa zajêcia koliduj¹ce z nowym zajêciem (we wszystkich jego terminach) bez wstawiania nowego zajêcia -

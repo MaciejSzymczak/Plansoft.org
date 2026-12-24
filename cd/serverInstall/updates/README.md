@@ -27,7 +27,7 @@ Błąd w skrypcie przerywa aktualizację, a wersja tego skryptu nie jest zapisyw
 wystarczy uruchomić aktualizację ponownie. Błędy typu „obiekt już istnieje” (ORA-00955, ORA-01430 itp.) są tylko
 ostrzeżeniami.
 
-Opcje: `-WhatIf` (tylko podgląd), `-NoBackup` (bez kopii zapasowej `exp`), `-Source <folder updates>` (skrypty z dysku zamiast z GitHub),
+Opcje: `-WhatIf` (tylko podgląd), `-NoBackup` (bez kopii zapasowej `exp` i bez pytania o nią; bez tej opcji skrypt pyta, czy zrobić kopię - Enter = TAK), `-Source <folder updates>` (skrypty z dysku zamiast z GitHub),
 `-Database`, `-Owner`, `-SqlPlus <ścieżka do sqlplus.exe>`, `-LogDir <folder logów>`.
 
 Automatyczna aktualizacja obsługuje bazy od wersji ostatniego skryptu przed 2026.01 (2025.12.26). Starszą bazę

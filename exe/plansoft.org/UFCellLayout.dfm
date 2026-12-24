@@ -5,7 +5,7 @@ object FCellLayout: TFCellLayout
   AlphaBlendValue = 250
   BorderStyle = bsNone
   Caption = 'FCellLayout'
-  ClientHeight = 310
+  ClientHeight = 336
   ClientWidth = 392
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
@@ -24,13 +24,13 @@ object FCellLayout: TFCellLayout
     Left = 0
     Top = 0
     Width = 377
-    Height = 305
+    Height = 331
     Pen.Mode = pmMask
     Shape = stRoundRect
   end
   object GroupBox2: TGroupBox
     Left = 8
-    Top = 8
+    Top = 34
     Width = 154
     Height = 40
     Caption = 'Kolorowanie'
@@ -116,7 +116,7 @@ object FCellLayout: TFCellLayout
   end
   object GroupBox1: TGroupBox
     Left = 167
-    Top = 7
+    Top = 33
     Width = 201
     Height = 250
     Caption = 'Rozmiary'
@@ -205,7 +205,7 @@ object FCellLayout: TFCellLayout
   end
   object descriptions: TGroupBox
     Left = 10
-    Top = 47
+    Top = 73
     Width = 152
     Height = 210
     Caption = 'Opisy w siatce'
@@ -686,7 +686,7 @@ object FCellLayout: TFCellLayout
   end
   object HideTheSameDesc: TCheckBox
     Left = 96
-    Top = 264
+    Top = 290
     Width = 193
     Height = 17
     Caption = 'Ukryj takie same opisy'
@@ -697,12 +697,32 @@ object FCellLayout: TFCellLayout
   end
   object OneLineDesc: TCheckBox
     Left = 96
-    Top = 282
+    Top = 308
     Width = 193
     Height = 17
     Caption = 'W jednej linii'
     TabOrder = 4
     OnClick = OneLineDescClick
+  end
+  object tcLayouts: TTabControl
+    Left = 8
+    Top = 6
+    Width = 360
+    Height = 24
+    Hint = 'Uk'#322'ady kom'#243'rki: klikni'#281'cie - prze'#322#261'cz uk'#322'ad, dwuklik - zmie'#324' nazw'#281', przeci'#261'gnij - zmie'#324' kolejno'#347#263
+    ParentShowHint = False
+    ShowHint = True
+    TabOrder = 5
+    Tabs.Strings = (
+      '1'
+      '2'
+      '3'
+      '4'
+      '5'
+      '6'
+      '7'
+      '8')
+    TabIndex = 0
   end
   object cellTimer: TTimer
     Enabled = False
